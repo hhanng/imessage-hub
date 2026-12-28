@@ -98,6 +98,10 @@ CREATE TABLE IF NOT EXISTS drafts (
     service TEXT NOT NULL DEFAULT 'auto',
     body TEXT NOT NULL,
     body_sha256 TEXT NOT NULL,
+    attachment_path TEXT NOT NULL DEFAULT '',
+    attachment_sha256 TEXT NOT NULL DEFAULT '',
+    attachment_mime TEXT NOT NULL DEFAULT '',
+    attachment_bytes INTEGER NOT NULL DEFAULT 0,
     reason TEXT NOT NULL DEFAULT '',
     source TEXT NOT NULL DEFAULT 'agent_interactive',
     status TEXT NOT NULL DEFAULT 'pending',
@@ -213,12 +217,21 @@ class HubDB:
     def _init_schema(self) -> None:
         with self.connect() as conn:
             conn.executescript(SCHEMA_SQL)
-            # Safe live migration for existing hub.db installations
-            cols = {row["name"] for row in conn.execute("PRAGMA table_info(contact_policies)").fetchall()}
-            if "auto_send_allowed" not in cols:
+            # Safe live migrations for existing hub.db installations
+            policy_cols = {row["name"] for row in conn.execute("PRAGMA table_info(contact_policies)").fetchall()}
+            if "auto_send_allowed" not in policy_cols:
                 conn.execute(
                     "ALTER TABLE contact_policies ADD COLUMN auto_send_allowed INTEGER NOT NULL DEFAULT 0"
                 )
+            draft_cols = {row["name"] for row in conn.execute("PRAGMA table_info(drafts)").fetchall()}
+            if "attachment_path" not in draft_cols:
+                conn.execute("ALTER TABLE drafts ADD COLUMN attachment_path TEXT NOT NULL DEFAULT ''")
+            if "attachment_sha256" not in draft_cols:
+                conn.execute("ALTER TABLE drafts ADD COLUMN attachment_sha256 TEXT NOT NULL DEFAULT ''")
+            if "attachment_mime" not in draft_cols:
+                conn.execute("ALTER TABLE drafts ADD COLUMN attachment_mime TEXT NOT NULL DEFAULT ''")
+            if "attachment_bytes" not in draft_cols:
+                conn.execute("ALTER TABLE drafts ADD COLUMN attachment_bytes INTEGER NOT NULL DEFAULT 0")
 
     # ------------------------------------------------------------------
     # Audit Log
@@ -530,10 +543,14 @@ class HubDB:
         self,
         *,
         recipient_handle: str,
-        body: str,
+        body: str = "",
         recipient_name: str = "",
         chat_id: int | None = None,
         service: str = "auto",
+        attachment_path: str = "",
+        attachment_sha256: str = "",
+        attachment_mime: str = "",
+        attachment_bytes: int = 0,
         reason: str = "",
         source: str = "agent_interactive",
         source_message_rowid: int | None = None,
@@ -545,8 +562,9 @@ class HubDB:
                 """
                 INSERT INTO drafts (
                     chat_id, recipient_handle, recipient_name, service, body, body_sha256,
+                    attachment_path, attachment_sha256, attachment_mime, attachment_bytes,
                     reason, source, status, source_message_rowid, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
                 """,
                 (
                     chat_id,
@@ -555,6 +573,10 @@ class HubDB:
                     service,
                     body,
                     digest,
+                    attachment_path,
+                    attachment_sha256,
+                    attachment_mime,
+                    attachment_bytes,
                     reason,
                     source,
                     source_message_rowid,
@@ -584,20 +606,48 @@ class HubDB:
                 ).fetchall()
         return [_row_to_dict(r) for r in rows if r is not None]  # type: ignore[misc]
 
-    def update_draft_body(self, draft_id: int, new_body: str) -> dict[str, Any] | None:
+    def update_draft_body(
+        self,
+        draft_id: int,
+        new_body: str,
+        *,
+        attachment_path: str | None = None,
+        attachment_sha256: str | None = None,
+        attachment_mime: str | None = None,
+        attachment_bytes: int | None = None,
+    ) -> dict[str, Any] | None:
         now = utc_now_iso()
         digest = sha256_text(new_body)
         with self.connect() as conn:
             existing = conn.execute("SELECT * FROM drafts WHERE id = ?", (draft_id,)).fetchone()
             if not existing or existing["status"] != "pending":
                 return None
+            final_att_path = existing["attachment_path"] if attachment_path is None else attachment_path
+            final_att_sha = existing["attachment_sha256"] if attachment_sha256 is None else attachment_sha256
+            final_att_mime = existing["attachment_mime"] if attachment_mime is None else attachment_mime
+            final_att_bytes = existing["attachment_bytes"] if attachment_bytes is None else attachment_bytes
             conn.execute(
                 """
                 UPDATE drafts
-                SET body = ?, body_sha256 = ?, updated_at = ?
+                SET body = ?,
+                    body_sha256 = ?,
+                    attachment_path = ?,
+                    attachment_sha256 = ?,
+                    attachment_mime = ?,
+                    attachment_bytes = ?,
+                    updated_at = ?
                 WHERE id = ?
                 """,
-                (new_body, digest, now, draft_id),
+                (
+                    new_body,
+                    digest,
+                    final_att_path,
+                    final_att_sha,
+                    final_att_mime,
+                    final_att_bytes,
+                    now,
+                    draft_id,
+                ),
             )
             row = conn.execute("SELECT * FROM drafts WHERE id = ?", (draft_id,)).fetchone()
         return _row_to_dict(row)

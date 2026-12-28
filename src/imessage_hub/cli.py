@@ -25,6 +25,7 @@ from imessage_hub.config import (
     update_extractor_in_config,
 )
 from imessage_hub.mcp_server import build_mcp_server
+from imessage_hub.security import format_bytes
 from imessage_hub.server import create_app
 from imessage_hub.services import HubService
 from imessage_hub.vault import sync_markdown_vault
@@ -525,7 +526,10 @@ def cmd_approve(args: argparse.Namespace) -> int:
         return 1
     if not args.yes:
         print(f"Draft #{draft['id']} -> {draft['recipient_name'] or draft['recipient_handle']} ({draft['recipient_handle']})")
-        print(f"Message: {draft['body']}\n")
+        if draft.get("attachment_path"):
+            size_str = format_bytes(int(draft.get("attachment_bytes") or 0))
+            print(f"Attachment: {draft['attachment_path']} ({draft.get('attachment_mime') or 'file'}, {size_str})")
+        print(f"Message: {draft['body'] or '(no text — attachment only)'}\n")
         ans = input("Type 'send' to approve and send this iMessage: ").strip().lower()
         if ans != "send":
             print("Aborted.")

@@ -236,8 +236,9 @@ def execute_rpc_action(service: HubService, action: str, params: dict[str, Any])
             recipient_handle=str(params["recipient_handle"]),
             recipient_name=str(params.get("recipient_name", "")),
             chat_id=params.get("chat_id"),
-            body=str(params["body"]),
+            body=str(params.get("body") or ""),
             service=str(params.get("service", "auto")),
+            attachment_path=params.get("attachment_path"),
             reason=str(params.get("reason", "")),
             source="agent_interactive",
             source_message_rowid=params.get("source_message_rowid"),
@@ -254,13 +255,18 @@ def execute_rpc_action(service: HubService, action: str, params: dict[str, Any])
         draft_id = int(params["draft_id"])
         if params.get("discard"):
             return service.reject_draft(draft_id, actor="mcp_agent")
-        new_body = str(params.get("body", "")).strip()
-        if not new_body:
-            return {"ok": False, "error": "Provide non-empty `body` or set `discard=True`."}
-        updated = service.db.update_draft_body(draft_id, new_body)
-        if not updated:
-            return {"ok": False, "error": f"Pending draft #{draft_id} not found."}
-        return updated
+        body_param = params.get("body") if "body" in params else None
+        att_param = params.get("attachment_path") if "attachment_path" in params else None
+        if body_param is None and att_param is None:
+            return {"ok": False, "error": "Provide `body`, `attachment_path`, or set `discard=True`."}
+        try:
+            return service.update_draft(
+                draft_id,
+                body=str(body_param) if body_param is not None else None,
+                attachment_path=str(att_param) if att_param is not None else None,
+            )
+        except (KeyError, ValueError) as exc:
+            return {"ok": False, "error": str(exc)}
 
     if action == "draft_request_send":
         return service.request_send_via_mcp(int(params["draft_id"]), actor="mcp_agent")
@@ -527,13 +533,14 @@ def build_mcp_server(
             )
         )
 
-    @mcp.tool(name="draft_create", description="Create an outbound iMessage draft in the local Draft Queue. NEVER sends directly; returns draft_id and local Web Inbox approval URL.")
+    @mcp.tool(name="draft_create", description="Create an outbound iMessage draft in the local Draft Queue (text and/or a local photo, video, or file via attachment_path). NEVER sends directly; returns draft_id and local Web Inbox approval URL.")
     def draft_create(
         recipient_handle: str,
-        body: str,
+        body: str = "",
         recipient_name: str = "",
         chat_id: int | None = None,
         service: str = "auto",
+        attachment_path: str | None = None,
         reason: str = "",
         source_message_rowid: int | None = None,
     ) -> str:
@@ -546,6 +553,7 @@ def build_mcp_server(
                     "chat_id": chat_id,
                     "body": body,
                     "service": service,
+                    "attachment_path": attachment_path,
                     "reason": reason,
                     "source_message_rowid": source_message_rowid,
                 },
@@ -556,11 +564,19 @@ def build_mcp_server(
     def draft_list(status: str | None = "pending", limit: int = 40) -> str:
         return _to_json(dispatcher.call("draft_list", {"status": status, "limit": limit}))
 
-    @mcp.tool(name="draft_update_or_discard", description="Edit a pending draft's body or discard it before sending.")
-    def draft_update_or_discard(draft_id: int, body: str = "", discard: bool = False) -> str:
-        return _to_json(
-            dispatcher.call("draft_update_or_discard", {"draft_id": draft_id, "body": body, "discard": discard})
-        )
+    @mcp.tool(name="draft_update_or_discard", description="Edit a pending draft's body and/or attachment_path (pass attachment_path='' to remove attachment), or discard it before sending.")
+    def draft_update_or_discard(
+        draft_id: int,
+        body: str | None = None,
+        attachment_path: str | None = None,
+        discard: bool = False,
+    ) -> str:
+        payload: dict[str, Any] = {"draft_id": draft_id, "discard": discard}
+        if body is not None:
+            payload["body"] = body
+        if attachment_path is not None:
+            payload["attachment_path"] = attachment_path
+        return _to_json(dispatcher.call("draft_update_or_discard", payload))
 
     @mcp.tool(name="draft_request_send", description="Request human-approved delivery of a pending draft. Triggers a native macOS approval popup clicked physically by the user (or points to the local Web Inbox in web_only mode). An injected prompt can never bypass this gate.")
     def draft_request_send(draft_id: int) -> str:

@@ -64,9 +64,9 @@ Works out of the box with **Cursor**, **Codex**, **Claude Code**, **Antigravity*
 - `staged_mark_synced` — Mark a staged item synced after pushing via an external calendar plugin.
 
 ### Drafts & Safeguarded Sending
-- `draft_create` — Queue an outbound draft (never sends directly; computes SHA-256 hash).
+- `draft_create` — Queue an outbound draft with text and/or a local photo, video, or file via `attachment_path` (never sends directly; validates path against restricted secret locations and computes SHA-256 hashes of both body and attachment).
 - `draft_list` — List pending, sent, rejected, or failed drafts.
-- `draft_update_or_discard` — Edit or discard a pending draft.
+- `draft_update_or_discard` — Edit a pending draft's body and/or `attachment_path` (pass `attachment_path=""` to remove an attachment), or discard it.
 - `draft_request_send` — Request delivery through the active send gate (`session_aware`, `mac_dialog`, or `web_only`).
 
 ### Vault & Security

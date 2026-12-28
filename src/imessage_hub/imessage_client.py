@@ -513,11 +513,12 @@ class IMessageClient:
         self,
         *,
         recipient_handle: str,
-        body: str,
+        body: str = "",
+        attachment_path: str | None = None,
         chat_id: int | None = None,
         service: str = "auto",
     ) -> dict[str, Any]:
-        """Execute outbound send via `imsg send --json`.
+        """Execute outbound send via `imsg send --json` (text and/or photo/video/file attachment).
 
         IMPORTANT: Never call this directly from an MCP tool or watcher!
         Only the approval gateway in `services.py` may invoke this after human approval.
@@ -528,7 +529,14 @@ class IMessageClient:
                 f"imsg CLI not found at {self.cfg.paths.imsg_bin}. Install via Homebrew or configure paths.imsg_bin."
             )
 
-        cmd = [imsg_bin, "send", "--text", body, "--json"]
+        if not body and not attachment_path:
+            raise ValueError("Cannot send an empty message without text or an attachment.")
+
+        cmd = [imsg_bin, "send", "--json"]
+        if body:
+            cmd.extend(["--text", body])
+        if attachment_path:
+            cmd.extend(["--file", str(attachment_path)])
         if chat_id is not None:
             cmd.extend(["--chat-id", str(chat_id)])
         else:
@@ -540,7 +548,7 @@ class IMessageClient:
             cmd,
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=60 if attachment_path else 30,
             check=False,
         )
         if proc.returncode != 0:

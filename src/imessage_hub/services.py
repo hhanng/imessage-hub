@@ -17,6 +17,7 @@ from imessage_hub.security import (
     confirm_send_via_mac_dialog,
     sanitize_and_scan,
     sha256_text,
+    validate_attachment_path,
     verify_outbox_hmac,
 )
 from imessage_hub.vault import sync_markdown_vault
@@ -406,35 +407,105 @@ class HubService:
         self,
         *,
         recipient_handle: str,
-        body: str,
+        body: str = "",
         recipient_name: str = "",
         chat_id: int | None = None,
         service: str = "auto",
+        attachment_path: str | None = None,
         reason: str = "",
         source: str = "agent_interactive",
         source_message_rowid: int | None = None,
     ) -> dict[str, Any]:
-        if not body.strip():
-            raise ValueError("Draft body cannot be empty")
+        body_clean = (body or "").strip()
+        att_path = ""
+        att_sha = ""
+        att_mime = ""
+        att_bytes = 0
+        att_filename = ""
+        if attachment_path and attachment_path.strip():
+            validated = validate_attachment_path(attachment_path)
+            att_path = str(validated.path)
+            att_sha = validated.sha256
+            att_mime = validated.mime_type
+            att_bytes = validated.size_bytes
+            att_filename = validated.filename
+
+        if not body_clean and not att_path:
+            raise ValueError("Draft must include a non-empty body or an attachment_path.")
+
         resolved_name = recipient_name or self.contacts.resolve(recipient_handle)
         draft = self.db.create_draft(
             recipient_handle=recipient_handle,
             recipient_name=resolved_name,
-            body=body.strip(),
+            body=body_clean,
             chat_id=chat_id,
             service=service,
+            attachment_path=att_path,
+            attachment_sha256=att_sha,
+            attachment_mime=att_mime,
+            attachment_bytes=att_bytes,
             reason=reason,
             source=source,
             source_message_rowid=source_message_rowid,
         )
+        att_note = f" [attachment: {att_filename}]" if att_filename else ""
         self.db.log_audit(
             "draft_created",
-            f"Draft #{draft['id']} queued for {resolved_name} ({recipient_handle}) via {source}",
+            f"Draft #{draft['id']} queued for {resolved_name} ({recipient_handle}) via {source}{att_note}",
             actor=source,
-            details={"draft_id": draft["id"], "recipient_handle": recipient_handle},
+            details={
+                "draft_id": draft["id"],
+                "recipient_handle": recipient_handle,
+                "attachment_path": att_path,
+                "attachment_mime": att_mime,
+            },
         )
         draft["approval_url"] = f"{self.cfg.server.base_url}/#draft-{draft['id']}"
         return draft
+
+    def update_draft(
+        self,
+        draft_id: int,
+        *,
+        body: str | None = None,
+        attachment_path: str | None = None,
+    ) -> dict[str, Any]:
+        """Update text and/or attachment on a pending draft with full re-validation."""
+        existing = self.db.get_draft(draft_id)
+        if not existing or existing["status"] != "pending":
+            raise KeyError(f"Pending draft #{draft_id} not found.")
+
+        new_body = existing["body"] if body is None else body.strip()
+        att_path: str | None = None
+        att_sha: str | None = None
+        att_mime: str | None = None
+        att_bytes: int | None = None
+
+        if attachment_path is not None:
+            if attachment_path.strip() == "":
+                att_path, att_sha, att_mime, att_bytes = "", "", "", 0
+            else:
+                validated = validate_attachment_path(attachment_path)
+                att_path = str(validated.path)
+                att_sha = validated.sha256
+                att_mime = validated.mime_type
+                att_bytes = validated.size_bytes
+
+        final_att_path = existing["attachment_path"] if att_path is None else att_path
+        if not new_body and not final_att_path:
+            raise ValueError("Draft must include a non-empty body or an attachment_path.")
+
+        updated = self.db.update_draft_body(
+            draft_id,
+            new_body,
+            attachment_path=att_path,
+            attachment_sha256=att_sha,
+            attachment_mime=att_mime,
+            attachment_bytes=att_bytes,
+        )
+        if not updated:
+            raise KeyError(f"Pending draft #{draft_id} not found.")
+        return updated
 
     def _deliver_approved_draft(self, draft: dict[str, Any], *, approval_method: str, actor: str) -> dict[str, Any]:
         # Verify body integrity against stored SHA-256
@@ -446,6 +517,28 @@ class HubService:
                 severity="critical",
             )
             raise RuntimeError("Draft integrity check failed (body hash mismatch).")
+
+        # Verify attachment existence, safety policy, and SHA-256 integrity if attached
+        att_path = (draft.get("attachment_path") or "").strip()
+        if att_path:
+            try:
+                validated_att = validate_attachment_path(att_path)
+            except ValueError as exc:
+                self.db.log_audit(
+                    "draft_integrity_failure",
+                    f"Draft #{draft['id']} attachment validation failed before send: {exc}",
+                    actor=actor,
+                    severity="critical",
+                )
+                raise RuntimeError(f"Draft attachment integrity check failed: {exc}") from exc
+            if validated_att.sha256 != (draft.get("attachment_sha256") or ""):
+                self.db.log_audit(
+                    "draft_integrity_failure",
+                    f"Draft #{draft['id']} attachment SHA-256 mismatch; send aborted!",
+                    actor=actor,
+                    severity="critical",
+                )
+                raise RuntimeError("Draft attachment integrity check failed (file changed after approval).")
 
         # Enforce hourly send circuit-breaker
         sent_last_hour = self.db.count_sent_last_hour()
@@ -464,6 +557,7 @@ class HubService:
             send_result = self.imessage.send_message_now(
                 recipient_handle=draft["recipient_handle"],
                 body=draft["body"],
+                attachment_path=att_path or None,
                 chat_id=draft.get("chat_id"),
                 service=draft.get("service") or "auto",
             )
@@ -482,11 +576,12 @@ class HubService:
             status="approved_sent",
             approval_method=approval_method,
         )
+        att_suffix = f" (with attachment {att_path})" if att_path else ""
         self.db.log_audit(
             "message_sent",
-            f"Sent draft #{draft['id']} to {draft['recipient_name'] or draft['recipient_handle']} via {approval_method}",
+            f"Sent draft #{draft['id']} to {draft['recipient_name'] or draft['recipient_handle']} via {approval_method}{att_suffix}",
             actor=actor,
-            details={"draft_id": draft["id"], "approval_method": approval_method},
+            details={"draft_id": draft["id"], "approval_method": approval_method, "attachment_path": att_path},
         )
         return {
             "sent": True,
@@ -566,6 +661,9 @@ class HubService:
             service=draft["service"],
             body=draft["body"],
             source=draft["source"],
+            attachment_path=draft.get("attachment_path") or "",
+            attachment_mime=draft.get("attachment_mime") or "",
+            attachment_bytes=int(draft.get("attachment_bytes") or 0),
             timeout_seconds=self.cfg.security.approval_dialog_timeout_seconds,
         )
         if not decision.approved:

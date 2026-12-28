@@ -196,6 +196,31 @@ def render_dashboard_html(*, csrf_token: str, port: int) -> str:
     border: 1px solid rgba(147,197,253,0.3);
     border-radius: 8px;
   }}
+  .att-box {{
+    margin: 8px 0;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    font-size: 13px;
+  }}
+  .att-row {{
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }}
+  .att-preview {{
+    margin-top: 8px;
+  }}
+  .att-preview img, .att-preview video {{
+    max-width: 100%;
+    max-height: 260px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    display: block;
+  }}
   code {{
     background: var(--panel-2);
     padding: 2px 6px;
@@ -291,6 +316,40 @@ async function applyExtractor() {{
 
 function esc(str) {{
   return String(str ?? '').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));
+}}
+
+function formatBytes(n) {{
+  const num = Number(n || 0);
+  if (num < 1024) return num + ' B';
+  if (num < 1024 * 1024) return (num / 1024).toFixed(1) + ' KB';
+  return (num / (1024 * 1024)).toFixed(1) + ' MB';
+}}
+
+function baseName(p) {{
+  return String(p || '').split('/').pop() || p;
+}}
+
+async function previewAttachment(draftId, mime) {{
+  const box = document.getElementById('att-preview-' + draftId);
+  if (!box) return;
+  box.innerHTML = '<span class="meta">Loading preview...</span>';
+  try {{
+    const res = await fetch('/ui/api/drafts/' + draftId + '/attachment', {{
+      headers: {{ 'X-CSRF-Token': CSRF }},
+    }});
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    if ((mime || '').startsWith('video/')) {{
+      box.innerHTML = `<video controls src="${{url}}"></video>`;
+    }} else if ((mime || '').startsWith('image/')) {{
+      box.innerHTML = `<img src="${{url}}" alt="Attachment preview" />`;
+    }} else {{
+      box.innerHTML = `<span class="meta">Preview unavailable for ${{esc(mime || 'file')}}.</span>`;
+    }}
+  }} catch (e) {{
+    box.innerHTML = `<span class="meta" style="color:#fca5a5">Preview failed: ${{esc(e.message)}}</span>`;
+  }}
 }}
 
 function toast(msg, isErr = false) {{
@@ -394,6 +453,25 @@ function renderStatus(s) {{
   document.getElementById('cnt-alerts').textContent = c.injection_alerts ?? 0;
 }}
 
+function renderAttachmentBlock(d, allowPreview) {{
+  if (!d.attachment_path) return '';
+  const mime = d.attachment_mime || 'application/octet-stream';
+  const canPreview = allowPreview && (mime.startsWith('image/') || mime.startsWith('video/'));
+  return `
+    <div class="att-box">
+      <div class="att-row">
+        <div>
+          <strong>Attachment: ${{esc(baseName(d.attachment_path))}}</strong>
+          <span class="meta">(${{esc(mime)}} &middot; ${{esc(formatBytes(d.attachment_bytes))}})</span>
+          <div class="meta"><code>${{esc(d.attachment_path)}}</code></div>
+        </div>
+        ${{canPreview ? `<button type="button" onclick="previewAttachment(${{d.id}}, '${{esc(mime)}}')">Preview</button>` : ''}}
+      </div>
+      ${{canPreview ? `<div class="att-preview" id="att-preview-${{d.id}}"></div>` : ''}}
+    </div>
+  `;
+}}
+
 function renderDrafts(drafts) {{
   const el = document.getElementById('tab-drafts');
   const pending = drafts.filter(d => d.status === 'pending');
@@ -403,7 +481,7 @@ function renderDrafts(drafts) {{
     html += '<div class="empty">No pending outbound drafts. Drafts created by Antigravity, Claude, Gemini, or the 24/7 watcher will appear here for your approval.</div>';
   }} else {{
     html += pending.map(d => `
-      <div class="card" id="draft-${{d.id}}">
+      <div class="card" id="draft-${{d.id}}" data-attachment="${{esc(d.attachment_path || '')}}">
         <div class="card-head">
           <div>
             <strong>Draft #${{d.id}} &rarr; ${{esc(d.recipient_name || d.recipient_handle)}}</strong>
@@ -412,7 +490,8 @@ function renderDrafts(drafts) {{
           <span class="pill warn">source: ${{esc(d.source)}}</span>
         </div>
         ${{d.reason ? `<div class="meta">Reason: ${{esc(d.reason)}}</div>` : ''}}
-        <textarea id="draft-body-${{d.id}}" rows="3">${{esc(d.body)}}</textarea>
+        ${{renderAttachmentBlock(d, true)}}
+        <textarea id="draft-body-${{d.id}}" rows="3" placeholder="${{d.attachment_path ? 'Optional caption...' : 'Message text...'}}">${{esc(d.body)}}</textarea>
         <div class="actions">
           <button class="approve" onclick="approveDraft(${{d.id}})">Approve &amp; Send Now</button>
           <button onclick="saveDraftEdit(${{d.id}})">Save Edit</button>
@@ -430,7 +509,8 @@ function renderDrafts(drafts) {{
           <div><strong>Draft #${{d.id}} &rarr; ${{esc(d.recipient_name || d.recipient_handle)}}</strong></div>
           <span class="pill ${{d.status === 'approved_sent' ? 'ok' : d.status === 'failed' ? 'danger' : ''}}">${{esc(d.status)}} ${{d.approval_method ? '(' + esc(d.approval_method) + ')' : ''}}</span>
         </div>
-        <div>${{esc(d.body)}}</div>
+        ${{renderAttachmentBlock(d, false)}}
+        <div>${{d.body ? esc(d.body) : '<span class="meta">(no text &mdash; attachment only)</span>'}}</div>
         ${{d.error ? `<div class="meta" style="color:#fca5a5">Error: ${{esc(d.error)}}</div>` : ''}}
       </div>
     `).join('');
@@ -564,7 +644,12 @@ async function saveDraftEdit(id) {{
 
 async function approveDraft(id) {{
   const body = document.getElementById('draft-body-' + id).value;
-  if (!confirm('Send this iMessage right now?\\n\\n' + body)) return;
+  const card = document.getElementById('draft-' + id);
+  const att = card ? (card.getAttribute('data-attachment') || '') : '';
+  const summaryParts = [];
+  if (att) summaryParts.push('Attachment: ' + baseName(att));
+  summaryParts.push(body ? body : '(no text — attachment only)');
+  if (!confirm('Send this iMessage right now?\\n\\n' + summaryParts.join('\\n\\n'))) return;
   try {{
     await api('/ui/api/drafts/' + id + '/edit', {{ method: 'POST', body: {{ body }} }});
     await api('/ui/api/drafts/' + id + '/approve', {{ method: 'POST' }});

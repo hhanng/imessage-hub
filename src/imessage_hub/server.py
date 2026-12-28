@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from typing import Any, Literal
 
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 from imessage_hub.config import (
@@ -24,6 +24,7 @@ from imessage_hub.config import (
 )
 from imessage_hub.integrations import build_google_calendar_url
 from imessage_hub.mcp_server import build_mcp_server, execute_rpc_action
+from imessage_hub.security import validate_attachment_path
 from imessage_hub.services import HubService
 from imessage_hub.vault import sync_markdown_vault
 from imessage_hub.watcher import IMessageWatcher
@@ -173,7 +174,12 @@ def create_app(cfg: HubConfig | None = None, *, enable_watcher: bool = True) -> 
             headers={
                 "Cache-Control": "no-store",
                 "X-Frame-Options": "DENY",
-                "Content-Security-Policy": "default-src 'self' 'unsafe-inline'; frame-ancestors 'none';",
+                "Content-Security-Policy": (
+                    "default-src 'self' 'unsafe-inline'; "
+                    "img-src 'self' blob: data:; "
+                    "media-src 'self' blob:; "
+                    "frame-ancestors 'none';"
+                ),
             },
         )
 
@@ -207,10 +213,29 @@ def create_app(cfg: HubConfig | None = None, *, enable_watcher: bool = True) -> 
 
     @app.post("/ui/api/drafts/{draft_id}/edit")
     async def ui_edit_draft(draft_id: int, req: EditDraftBody) -> dict[str, Any]:
-        updated = service.db.update_draft_body(draft_id, req.body.strip())
-        if not updated:
-            raise HTTPException(status_code=404, detail=f"Pending draft #{draft_id} not found")
-        return updated
+        try:
+            return service.update_draft(draft_id, body=req.body)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/ui/api/drafts/{draft_id}/attachment")
+    async def ui_draft_attachment(draft_id: int) -> FileResponse:
+        draft = service.db.get_draft(draft_id)
+        if not draft or not (draft.get("attachment_path") or "").strip():
+            raise HTTPException(status_code=404, detail=f"No attachment on draft #{draft_id}")
+        try:
+            validated = validate_attachment_path(draft["attachment_path"])
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if validated.sha256 != (draft.get("attachment_sha256") or ""):
+            raise HTTPException(status_code=409, detail="Attachment changed on disk since draft was created")
+        return FileResponse(
+            path=str(validated.path),
+            media_type=validated.mime_type,
+            filename=validated.filename,
+        )
 
     @app.post("/ui/api/drafts/{draft_id}/approve")
     async def ui_approve_draft(draft_id: int) -> dict[str, Any]:

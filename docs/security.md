@@ -24,4 +24,7 @@ An agent that can both **read incoming texts from strangers** and **call `send_i
 6. **Loopback & Browser CSRF Hardening (`src/imessage_hub/server.py`):**
    - Refuses non-loopback `server.host` values.
    - Blocks DNS rebinding via `Host` allowlist.
-   - Protects `/mcp` and `/api/rpc` with constant-time Bearer token comparison, and `/ui/api/*` with per-boot CSRF + loopback `Origin` checks.
+   - Protects `/mcp` and `/api/rpc` with constant-time Bearer token comparison, and `/ui/api/*` (including attachment previews) with per-boot CSRF + loopback `Origin` checks.
+7. **Attachment Path & Integrity Guardrails (`src/imessage_hub/security.py`, `src/imessage_hub/services.py`):**
+   - Outbound photo/video/file attachments (`attachment_path`) are resolved against symlinks, size-capped (100 MiB), and blocked from sensitive directories (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.imessage-hub`, `~/Library/Keychains`, `~/Library/Messages`, `/etc`, etc.) and credential/key filenames (`.env*`, `id_rsa`, `*.pem`, `*.key`, `hub.db`, `chat.db`, etc.).
+   - A streaming SHA-256 hash is stored on draft creation and re-verified right before `imsg send` executes so files cannot be swapped after approval.

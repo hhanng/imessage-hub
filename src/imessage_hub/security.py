@@ -12,10 +12,13 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import mimetypes
+import os
 import re
 import secrets
 import subprocess
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 # Invisible / zero-width / bidirectional override characters commonly abused in prompt injection
@@ -167,6 +170,172 @@ def sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def sha256_file(path: Path) -> str:
+    """Compute streaming SHA-256 hex digest of a local file."""
+    hasher = hashlib.sha256()
+    with path.open("rb") as f:
+        while chunk := f.read(65536):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+DEFAULT_MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024  # 100 MiB (iMessage practical ceiling)
+
+_EXTRA_MIME_TYPES: dict[str, str] = {
+    ".heic": "image/heic",
+    ".heif": "image/heif",
+    ".webp": "image/webp",
+    ".avif": "image/avif",
+    ".mov": "video/quicktime",
+    ".mp4": "video/mp4",
+    ".m4v": "video/x-m4v",
+    ".mkv": "video/x-matroska",
+    ".gif": "image/gif",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".m4a": "audio/mp4",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".pdf": "application/pdf",
+}
+
+_BLOCKED_ATTACHMENT_FILENAMES: set[str] = {
+    ".env",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+    "id_rsa",
+    "id_ed25519",
+    "id_ecdsa",
+    "id_dsa",
+    "authorized_keys",
+    "known_hosts",
+    "credentials",
+    "credentials.json",
+    "token",
+    "token.json",
+    "outbox_secret",
+    "hub.db",
+    "chat.db",
+    "passwd",
+    "shadow",
+}
+
+_BLOCKED_ATTACHMENT_EXTENSIONS: set[str] = {
+    ".pem",
+    ".key",
+    ".p12",
+    ".pfx",
+    ".kdbx",
+    ".keychain",
+    ".keychain-db",
+    ".jks",
+}
+
+
+def _blocked_attachment_roots() -> list[Path]:
+    home = Path.home().resolve()
+    candidates = [
+        home / ".ssh",
+        home / ".aws",
+        home / ".gnupg",
+        home / ".kube",
+        home / ".imessage-hub",
+        home / ".config" / "gcloud",
+        home / "Library" / "Keychains",
+        home / "Library" / "Cookies",
+        home / "Library" / "Messages",
+        Path("/etc"),
+        Path("/private/etc"),
+        Path("/var/db"),
+        Path("/System"),
+        Path("/Library/Keychains"),
+    ]
+    roots: list[Path] = []
+    for p in candidates:
+        try:
+            roots.append(p.resolve())
+        except OSError:
+            roots.append(p)
+    return roots
+
+
+def format_bytes(num_bytes: int) -> str:
+    if num_bytes < 1024:
+        return f"{num_bytes} B"
+    if num_bytes < 1024 * 1024:
+        return f"{num_bytes / 1024:.1f} KB"
+    return f"{num_bytes / (1024 * 1024):.1f} MB"
+
+
+@dataclass
+class ValidatedAttachment:
+    path: Path
+    filename: str
+    mime_type: str
+    size_bytes: int
+    sha256: str
+
+
+def validate_attachment_path(
+    raw_path: str,
+    *,
+    max_bytes: int = DEFAULT_MAX_ATTACHMENT_BYTES,
+) -> ValidatedAttachment:
+    """Validate and hash a local file before queueing or sending as an iMessage attachment.
+
+    Blocks directories, missing/empty/oversized files, and sensitive secret/system paths.
+    """
+    cleaned = (raw_path or "").strip()
+    if not cleaned:
+        raise ValueError("Attachment path cannot be empty.")
+
+    expanded = Path(os.path.expanduser(cleaned))
+    if not expanded.exists():
+        raise ValueError(f"Attachment file not found: {cleaned}")
+    resolved = expanded.resolve(strict=True)
+    if not resolved.is_file():
+        raise ValueError(f"Attachment path must be a regular file: {resolved}")
+
+    # Security guard: block sensitive directories and credential/key files
+    for root in _blocked_attachment_roots():
+        try:
+            resolved.relative_to(root)
+            raise ValueError(f"Refusing to attach file from restricted directory: {root}")
+        except ValueError as exc:
+            if "Refusing to attach" in str(exc):
+                raise
+
+    lower_name = resolved.name.lower()
+    if (
+        lower_name in _BLOCKED_ATTACHMENT_FILENAMES
+        or lower_name.startswith(".env.")
+        or resolved.suffix.lower() in _BLOCKED_ATTACHMENT_EXTENSIONS
+    ):
+        raise ValueError(f"Refusing to attach sensitive file: {resolved.name}")
+
+    size_bytes = resolved.stat().st_size
+    if size_bytes <= 0:
+        raise ValueError(f"Attachment file is empty: {resolved.name}")
+    if size_bytes > max_bytes:
+        raise ValueError(
+            f"Attachment '{resolved.name}' ({format_bytes(size_bytes)}) exceeds max size ({format_bytes(max_bytes)})."
+        )
+
+    suffix = resolved.suffix.lower()
+    guessed_mime, _ = mimetypes.guess_type(str(resolved))
+    mime_type = _EXTRA_MIME_TYPES.get(suffix) or guessed_mime or "application/octet-stream"
+
+    return ValidatedAttachment(
+        path=resolved,
+        filename=resolved.name,
+        mime_type=mime_type,
+        size_bytes=size_bytes,
+        sha256=sha256_file(resolved),
+    )
+
+
 def compute_outbox_hmac(secret_hex: str, *, request_id: str, recipient: str, body: str, created_at: str) -> str:
     """Compute canonical HMAC-SHA256 over a signed outbox request payload."""
     canonical = f"{request_id}\n{recipient.strip()}\n{body.strip()}\n{created_at.strip()}"
@@ -276,18 +445,34 @@ def confirm_send_via_mac_dialog(
     service: str,
     body: str,
     source: str,
+    attachment_path: str = "",
+    attachment_mime: str = "",
+    attachment_bytes: int = 0,
     timeout_seconds: int = 120,
 ) -> ApprovalDecision:
     """Display a native macOS GUI approval dialog that an injected agent cannot click.
 
     Default button is 'Cancel' so accidental Enter keystrokes never send a message.
     """
-    preview = body if len(body) <= 600 else body[:597] + "..."
+    if body:
+        preview = body if len(body) <= 600 else body[:597] + "..."
+        body_block = f'Message:\n"{preview}"'
+    else:
+        body_block = "Message: (no text — attachment only)"
+
+    attachment_block = ""
+    if attachment_path:
+        fname = Path(attachment_path).name
+        meta_parts = [p for p in (attachment_mime, format_bytes(attachment_bytes) if attachment_bytes else "") if p]
+        meta_str = f" ({', '.join(meta_parts)})" if meta_parts else ""
+        attachment_block = f"\nAttachment: {fname}{meta_str}\nFile: {attachment_path}\n"
+
     prompt_text = (
         f"Draft #{draft_id} (created by: {source})\n"
         f"To: {recipient_name} ({recipient_handle})\n"
-        f"Service: {service}\n\n"
-        f"Message:\n\"{preview}\"\n\n"
+        f"Service: {service}\n"
+        f"{attachment_block}\n"
+        f"{body_block}\n\n"
         "Only click 'Approve & Send' if YOU directly requested this message."
     )
     script = (
