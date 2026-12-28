@@ -1,0 +1,647 @@
+"""Zero-CDN local Web Approval Inbox HTML/CSS/JS rendered strictly on 127.0.0.1."""
+
+from __future__ import annotations
+
+import html
+
+
+def render_dashboard_html(*, csrf_token: str, port: int) -> str:
+    safe_csrf = html.escape(csrf_token, quote=True)
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="csrf-token" content="{safe_csrf}" />
+<title>iMessage Hub — Local Approval Inbox</title>
+<style>
+  :root {{
+    --bg: #0f1117;
+    --panel: #171a23;
+    --panel-2: #1e2230;
+    --border: #2a3042;
+    --text: #e8ecf5;
+    --muted: #94a0b8;
+    --accent: #3b82f6;
+    --accent-hover: #2563eb;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --danger: #ef4444;
+    --radius: 12px;
+  }}
+  * {{ box-sizing: border-box; }}
+  body {{
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.45;
+  }}
+  header {{
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: rgba(15, 17, 23, 0.92);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 24px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }}
+  .brand {{
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 700;
+    font-size: 16px;
+  }}
+  .pill {{
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--muted);
+  }}
+  .pill.ok {{ color: #86efac; border-color: rgba(34,197,94,0.35); background: rgba(34,197,94,0.12); }}
+  .pill.warn {{ color: #fcd34d; border-color: rgba(245,158,11,0.35); background: rgba(245,158,11,0.12); }}
+  .pill.danger {{ color: #fca5a5; border-color: rgba(239,68,68,0.4); background: rgba(239,68,68,0.14); }}
+  .toolbar {{ display: flex; gap: 8px; flex-wrap: wrap; }}
+  button {{
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--text);
+    padding: 7px 13px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    transition: background 0.15s, border-color 0.15s;
+  }}
+  button:hover {{ background: #272c3d; }}
+  button.primary {{ background: var(--accent); border-color: var(--accent); color: #fff; }}
+  button.primary:hover {{ background: var(--accent-hover); }}
+  button.approve {{ background: #15803d; border-color: #16a34a; color: #fff; }}
+  button.approve:hover {{ background: #166534; }}
+  button.danger {{ background: rgba(239,68,68,0.15); border-color: rgba(239,68,68,0.4); color: #fca5a5; }}
+  button.danger:hover {{ background: rgba(239,68,68,0.28); }}
+  main {{ max-width: 1120px; margin: 0 auto; padding: 20px 24px 60px; }}
+  .status-grid {{
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+  }}
+  .stat-card {{
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+  }}
+  .stat-label {{ font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }}
+  .stat-val {{ font-size: 24px; font-weight: 700; margin-top: 4px; }}
+  .banner {{
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.4);
+    color: #fde68a;
+    border-radius: var(--radius);
+    padding: 12px 16px;
+    margin-bottom: 16px;
+    font-size: 13px;
+    display: none;
+  }}
+  .tabs {{
+    display: flex;
+    gap: 6px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 18px;
+    flex-wrap: wrap;
+  }}
+  .tab {{
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    padding: 10px 14px;
+    color: var(--muted);
+  }}
+  .tab.active {{
+    color: var(--text);
+    border-bottom-color: var(--accent);
+  }}
+  .card {{
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    margin-bottom: 12px;
+  }}
+  .card-head {{
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+  }}
+  .meta {{ font-size: 12px; color: var(--muted); }}
+  textarea, input[type="text"], select {{
+    width: 100%;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 9px 11px;
+    font-family: inherit;
+    font-size: 14px;
+    margin: 8px 0;
+  }}
+  .actions {{ display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; align-items: center; }}
+  .empty {{
+    text-align: center;
+    padding: 36px 20px;
+    color: var(--muted);
+    background: var(--panel);
+    border: 1px dashed var(--border);
+    border-radius: var(--radius);
+  }}
+  .toast {{
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    background: var(--panel-2);
+    border: 1px solid var(--accent);
+    color: var(--text);
+    padding: 11px 16px;
+    border-radius: 10px;
+    font-size: 13px;
+    box-shadow: 0 8px 30px rgba(0,0,0,0.4);
+    display: none;
+    z-index: 99;
+    max-width: 420px;
+  }}
+  a.link-btn {{
+    text-decoration: none;
+    color: #93c5fd;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 7px 10px;
+    border: 1px solid rgba(147,197,253,0.3);
+    border-radius: 8px;
+  }}
+  code {{
+    background: var(--panel-2);
+    padding: 2px 6px;
+    border-radius: 5px;
+    font-size: 12px;
+  }}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span>iMessage Hub</span>
+    <span class="pill" id="fda-pill">Checking permissions...</span>
+    <span class="pill" id="watcher-pill">Watcher: ...</span>
+    <span class="pill" id="mode-pill">Gate: ...</span>
+  </div>
+  <div class="toolbar">
+    <button onclick="runTriageNow()">Run Catch-Up Triage</button>
+    <button onclick="syncVault()">Sync Markdown Vault</button>
+    <button class="primary" onclick="refreshAll()">Refresh</button>
+  </div>
+</header>
+
+<main>
+  <div id="fda-banner" class="banner"></div>
+
+  <div class="card" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:12px 16px;margin-bottom:16px;">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+      <strong style="font-size:13px;">Background Extractor</strong>
+      <select id="ext-backend" onchange="onBackendSelectChange()" style="width:auto;margin:0;padding:6px 10px;font-size:13px;">
+        <option value="gemini">Gemini API (Cloud / Paid Private)</option>
+        <option value="ollama">Ollama (100% Local)</option>
+        <option value="claude">Claude API / CLI</option>
+        <option value="heuristic">Heuristic (Offline / Zero-RAM)</option>
+      </select>
+      <input id="ext-model" type="text" placeholder="Model ID" style="width:220px;margin:0;padding:6px 10px;font-size:13px;" />
+      <button class="primary" onclick="applyExtractor()">Apply</button>
+    </div>
+    <span class="pill" id="key-pill">API Key: ...</span>
+  </div>
+
+  <div class="status-grid">
+    <div class="stat-card"><div class="stat-label">Pending Drafts</div><div class="stat-val" id="cnt-drafts">0</div></div>
+    <div class="stat-card"><div class="stat-label">Staged Events / Tasks</div><div class="stat-val" id="cnt-staged">0</div></div>
+    <div class="stat-card"><div class="stat-label">Proposed Memories</div><div class="stat-val" id="cnt-prop-mem">0</div></div>
+    <div class="stat-card"><div class="stat-label">Verified Memories</div><div class="stat-val" id="cnt-active-mem">0</div></div>
+    <div class="stat-card"><div class="stat-label">Injection Alerts</div><div class="stat-val" id="cnt-alerts">0</div></div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="drafts" onclick="switchTab('drafts')">Outbound Drafts</button>
+    <button class="tab" data-tab="staged" onclick="switchTab('staged')">Events, Reminders & Notes</button>
+    <button class="tab" data-tab="memories" onclick="switchTab('memories')">Memories & Context</button>
+    <button class="tab" data-tab="triage" onclick="switchTab('triage')">24/7 Triage & Alerts</button>
+    <button class="tab" data-tab="audit" onclick="switchTab('audit')">Security Audit Log</button>
+  </div>
+
+  <section id="tab-drafts"></section>
+  <section id="tab-staged" style="display:none"></section>
+  <section id="tab-memories" style="display:none"></section>
+  <section id="tab-triage" style="display:none"></section>
+  <section id="tab-audit" style="display:none"></section>
+</main>
+
+<div id="toast" class="toast"></div>
+
+<script>
+const CSRF = document.querySelector('meta[name="csrf-token"]').getAttribute('content');
+let activeTab = 'drafts';
+let _extractorInitialized = false;
+const DEFAULT_MODELS = {{
+  gemini: 'gemini-3.1-flash-lite',
+  ollama: 'gemma3:4b',
+  claude: 'claude-sonnet-4-20250514',
+  heuristic: 'heuristic',
+}};
+
+function onBackendSelectChange() {{
+  const b = document.getElementById('ext-backend').value;
+  document.getElementById('ext-model').value = DEFAULT_MODELS[b] || '';
+}}
+
+async function applyExtractor() {{
+  const backend = document.getElementById('ext-backend').value;
+  const model = document.getElementById('ext-model').value.trim();
+  try {{
+    const res = await api('/ui/api/extractor', {{ method: 'POST', body: {{ backend, model }} }});
+    _extractorInitialized = false;
+    toast(`Switched extractor to ${{res.backend}} (${{res.model}}).`);
+    refreshAll();
+  }} catch (e) {{ toast('Switch failed: ' + e.message, true); }}
+}}
+
+function esc(str) {{
+  return String(str ?? '').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));
+}}
+
+function toast(msg, isErr = false) {{
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.borderColor = isErr ? '#ef4444' : '#3b82f6';
+  el.style.display = 'block';
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => el.style.display = 'none', 4500);
+}}
+
+async function api(path, opts = {{}}) {{
+  const method = opts.method || 'GET';
+  const headers = {{ 'X-CSRF-Token': CSRF, ...(opts.headers || {{}}) }};
+  if (opts.body) headers['Content-Type'] = 'application/json';
+  const res = await fetch(path, {{ method, headers, body: opts.body ? JSON.stringify(opts.body) : undefined }});
+  const data = await res.json().catch(() => ({{}}));
+  if (!res.ok) throw new Error(data.detail || data.error || `HTTP ${{res.status}}`);
+  return data;
+}}
+
+function switchTab(name) {{
+  activeTab = name;
+  document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  ['drafts', 'staged', 'memories', 'triage', 'audit'].forEach(t => {{
+    document.getElementById('tab-' + t).style.display = t === name ? 'block' : 'none';
+  }});
+}}
+
+async function refreshAll() {{
+  try {{
+    const [status, drafts, staged, memories, triage, audit] = await Promise.all([
+      api('/ui/api/status'),
+      api('/ui/api/drafts'),
+      api('/ui/api/staged'),
+      api('/ui/api/memories'),
+      api('/ui/api/triage'),
+      api('/ui/api/audit'),
+    ]);
+    renderStatus(status);
+    renderDrafts(drafts.drafts || []);
+    renderStaged(staged.items || []);
+    renderMemories(memories.memories || []);
+    renderTriage(triage.events || []);
+    renderAudit(audit.logs || []);
+  }} catch (err) {{
+    toast('Refresh failed: ' + err.message, true);
+  }}
+}}
+
+function renderStatus(s) {{
+  const fdaOk = s.permissions && s.permissions.chat_db_readable;
+  const fdaPill = document.getElementById('fda-pill');
+  fdaPill.textContent = fdaOk ? 'chat.db: Connected' : 'chat.db: Needs Full Disk Access';
+  fdaPill.className = 'pill ' + (fdaOk ? 'ok' : 'warn');
+
+  const banner = document.getElementById('fda-banner');
+  if (!fdaOk) {{
+    banner.style.display = 'block';
+    banner.innerHTML = '<strong>Full Disk Access needed:</strong> ' + esc(s.permissions?.chat_db_message || '') +
+      ' — Grant Full Disk Access to the daemon binary or terminal running <code>imessage-hub serve</code>, then restart.';
+  }} else {{
+    banner.style.display = 'none';
+  }}
+
+  const wPill = document.getElementById('watcher-pill');
+  wPill.textContent = 'Watcher: ' + (s.watcher?.stream_state || 'unknown') + ' (' + (s.extractor?.backend || 'heuristic') + ')';
+  wPill.className = 'pill ' + (s.watcher?.stream_state?.includes('active') || s.watcher?.stream_state?.includes('live') ? 'ok' : 'warn');
+
+  const mPill = document.getElementById('mode-pill');
+  mPill.textContent = 'Send Gate: ' + (s.security?.send_approval_mode || 'session_aware') + ' (' + (s.security?.sends_last_hour ?? 0) + '/' + (s.security?.max_sends_per_hour ?? 20) + '/hr)';
+
+  if (!_extractorInitialized && s.extractor) {{
+    document.getElementById('ext-backend').value = s.extractor.backend || 'gemini';
+    document.getElementById('ext-model').value = s.extractor.model || '';
+    _extractorInitialized = true;
+  }}
+  const kPill = document.getElementById('key-pill');
+  const curBackend = s.extractor?.backend || 'heuristic';
+  if (curBackend === 'gemini') {{
+    const hasKey = !!s.permissions?.gemini_api_key_set;
+    kPill.textContent = hasKey ? 'GEMINI_API_KEY: Configured' : 'GEMINI_API_KEY: Not Set (run `imessage-hub set-key gemini`)';
+    kPill.className = 'pill ' + (hasKey ? 'ok' : 'warn');
+  }} else if (curBackend === 'claude') {{
+    const hasKey = !!s.permissions?.anthropic_api_key_set;
+    kPill.textContent = hasKey ? 'ANTHROPIC_API_KEY: Configured' : 'ANTHROPIC_API_KEY: Using claude CLI fallback';
+    kPill.className = 'pill ' + (hasKey ? 'ok' : 'warn');
+  }} else if (curBackend === 'ollama') {{
+    kPill.textContent = 'Local Ollama (Zero Cloud Calls)';
+    kPill.className = 'pill ok';
+  }} else {{
+    kPill.textContent = 'Offline Heuristic (Zero RAM / Zero API Cost)';
+    kPill.className = 'pill ok';
+  }}
+
+  const c = s.counts || {{}};
+  document.getElementById('cnt-drafts').textContent = c.pending_drafts ?? 0;
+  document.getElementById('cnt-staged').textContent = c.proposed_staged_items ?? 0;
+  document.getElementById('cnt-prop-mem').textContent = c.proposed_memories ?? 0;
+  document.getElementById('cnt-active-mem').textContent = c.active_memories ?? 0;
+  document.getElementById('cnt-alerts').textContent = c.injection_alerts ?? 0;
+}}
+
+function renderDrafts(drafts) {{
+  const el = document.getElementById('tab-drafts');
+  const pending = drafts.filter(d => d.status === 'pending');
+  const history = drafts.filter(d => d.status !== 'pending').slice(0, 15);
+  let html = '';
+  if (!pending.length) {{
+    html += '<div class="empty">No pending outbound drafts. Drafts created by Antigravity, Claude, Gemini, or the 24/7 watcher will appear here for your approval.</div>';
+  }} else {{
+    html += pending.map(d => `
+      <div class="card" id="draft-${{d.id}}">
+        <div class="card-head">
+          <div>
+            <strong>Draft #${{d.id}} &rarr; ${{esc(d.recipient_name || d.recipient_handle)}}</strong>
+            <span class="meta">(${{esc(d.recipient_handle)}} &middot; ${{esc(d.service)}})</span>
+          </div>
+          <span class="pill warn">source: ${{esc(d.source)}}</span>
+        </div>
+        ${{d.reason ? `<div class="meta">Reason: ${{esc(d.reason)}}</div>` : ''}}
+        <textarea id="draft-body-${{d.id}}" rows="3">${{esc(d.body)}}</textarea>
+        <div class="actions">
+          <button class="approve" onclick="approveDraft(${{d.id}})">Approve &amp; Send Now</button>
+          <button onclick="saveDraftEdit(${{d.id}})">Save Edit</button>
+          <button class="danger" onclick="rejectDraft(${{d.id}})">Discard</button>
+          <span class="meta">Created: ${{esc(d.created_at)}}</span>
+        </div>
+      </div>
+    `).join('');
+  }}
+  if (history.length) {{
+    html += '<h3 style="margin-top:26px;color:var(--muted);font-size:13px;text-transform:uppercase;">Recent Sent / Discarded</h3>';
+    html += history.map(d => `
+      <div class="card">
+        <div class="card-head">
+          <div><strong>Draft #${{d.id}} &rarr; ${{esc(d.recipient_name || d.recipient_handle)}}</strong></div>
+          <span class="pill ${{d.status === 'approved_sent' ? 'ok' : d.status === 'failed' ? 'danger' : ''}}">${{esc(d.status)}} ${{d.approval_method ? '(' + esc(d.approval_method) + ')' : ''}}</span>
+        </div>
+        <div>${{esc(d.body)}}</div>
+        ${{d.error ? `<div class="meta" style="color:#fca5a5">Error: ${{esc(d.error)}}</div>` : ''}}
+      </div>
+    `).join('');
+  }}
+  el.innerHTML = html;
+}}
+
+function renderStaged(items) {{
+  const el = document.getElementById('tab-staged');
+  if (!items.length) {{
+    el.innerHTML = '<div class="empty">No staged calendar events, reminders, or notes yet.</div>';
+    return;
+  }}
+  el.innerHTML = items.map(s => `
+    <div class="card" id="staged-${{s.id}}">
+      <div class="card-head">
+        <div>
+          <strong>#${{s.id}} [${{esc(s.kind)}}] ${{esc(s.title)}}</strong>
+          <div class="meta">From: ${{esc(s.contact_name || s.contact_handle || 'Direct')}} &middot; When: ${{esc(s.start_iso || s.due_iso || 'TBD')}} &middot; Trust: <code>${{esc(s.trust_level)}}</code></div>
+        </div>
+        <span class="pill ${{s.status === 'synced' ? 'ok' : s.status === 'proposed' ? 'warn' : ''}}">${{esc(s.status)}}</span>
+      </div>
+      ${{s.description ? `<p style="margin:6px 0">${{esc(s.description)}}</p>` : ''}}
+      ${{s.status === 'proposed' ? `
+      <div class="actions">
+        <button class="approve" onclick="syncStaged(${{s.id}}, 'apple_calendar')">Push to Apple Calendar</button>
+        <button class="approve" onclick="syncStaged(${{s.id}}, 'apple_reminders')">Push to Apple Reminders</button>
+        <button onclick="syncStaged(${{s.id}}, 'apple_notes')">Save to Apple Notes</button>
+        ${{s.google_calendar_url ? `<a class="link-btn" target="_blank" rel="noopener" href="${{esc(s.google_calendar_url)}}">Open in Google Calendar &nearr;</a>` : ''}}
+        <button class="danger" onclick="dismissStaged(${{s.id}})">Dismiss</button>
+      </div>` : ''}}
+    </div>
+  `).join('');
+}}
+
+function renderMemories(memories) {{
+  const el = document.getElementById('tab-memories');
+  let html = `
+    <div class="card">
+      <strong>Add Verified Owner Memory (Direct from You)</strong>
+      <div style="display:grid;grid-template-columns:1fr 1fr 140px;gap:8px;margin-top:6px;">
+        <input id="mem-contact" type="text" placeholder="Contact name or handle (optional)" />
+        <input id="mem-title" type="text" placeholder="Short title (optional)" />
+        <select id="mem-cat">
+          <option value="fact">fact</option>
+          <option value="preference">preference</option>
+          <option value="commitment">commitment</option>
+          <option value="logistics">logistics</option>
+          <option value="relationship">relationship</option>
+          <option value="project">project</option>
+        </select>
+      </div>
+      <textarea id="mem-content" rows="2" placeholder="Information you want Antigravity, Claude, and Gemini to retain..."></textarea>
+      <button class="primary" onclick="addDirectMemory()">Save Verified Memory</button>
+    </div>
+  `;
+  if (!memories.length) {{
+    html += '<div class="empty">No memories stored yet.</div>';
+  }} else {{
+    html += memories.map(m => `
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <strong>#${{m.id}} [${{esc(m.category)}}] ${{esc(m.title || m.contact_name || 'Context')}}</strong>
+            <div class="meta">Contact: ${{esc(m.contact_name || m.contact_handle || 'General')}} &middot; Trust: <code>${{esc(m.trust_level)}}</code> &middot; Provenance: <code>${{esc(m.provenance)}}</code></div>
+          </div>
+          <span class="pill ${{m.status === 'active' ? 'ok' : m.status === 'proposed' ? 'warn' : ''}}">${{esc(m.status)}}</span>
+        </div>
+        <div>${{esc(m.content)}}</div>
+        <div class="actions">
+          ${{m.status === 'proposed' ? `<button class="approve" onclick="reviewMemory(${{m.id}}, 'approve')">Approve &amp; Promote</button>` : ''}}
+          ${{m.status !== 'archived' ? `<button class="danger" onclick="reviewMemory(${{m.id}}, 'archive')">Archive</button>` : ''}}
+        </div>
+      </div>
+    `).join('');
+  }}
+  el.innerHTML = html;
+}}
+
+function renderTriage(events) {{
+  const el = document.getElementById('tab-triage');
+  if (!events.length) {{
+    el.innerHTML = '<div class="empty">No messages triaged yet by the 24/7 watcher.</div>';
+    return;
+  }}
+  el.innerHTML = events.map(ev => `
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <strong>${{esc(ev.sender_name || ev.sender_handle)}}</strong>
+          <span class="meta">&middot; ${{esc(ev.received_at)}} &middot; backend: <code>${{esc(ev.llm_backend)}}</code></span>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          ${{ev.injection_score >= 35 ? `<span class="pill danger">INJECTION ALERT (${{ev.injection_score}})</span>` : ''}}
+          ${{ev.redacted_otp ? `<span class="pill ok">OTP REDACTED</span>` : ''}}
+          ${{ev.needs_reply ? `<span class="pill warn">Needs Reply</span>` : ''}}
+          <span class="pill">${{esc(ev.urgency)}}</span>
+        </div>
+      </div>
+      <div>${{esc(ev.summary)}}</div>
+      ${{ev.injection_flags?.length ? `<div class="meta" style="color:#fca5a5;margin-top:4px">Flags: ${{esc(ev.injection_flags.join(', '))}}</div>` : ''}}
+    </div>
+  `).join('');
+}}
+
+function renderAudit(logs) {{
+  const el = document.getElementById('tab-audit');
+  if (!logs.length) {{
+    el.innerHTML = '<div class="empty">Audit log is empty.</div>';
+    return;
+  }}
+  el.innerHTML = logs.map(l => `
+    <div class="card">
+      <div class="card-head">
+        <div><strong>${{esc(l.event_type)}}</strong> <span class="meta">by ${{esc(l.actor)}} &middot; ${{esc(l.created_at)}}</span></div>
+        <span class="pill ${{l.severity === 'warning' ? 'warn' : l.severity === 'error' || l.severity === 'critical' ? 'danger' : ''}}">${{esc(l.severity)}}</span>
+      </div>
+      <div>${{esc(l.summary)}}</div>
+    </div>
+  `).join('');
+}}
+
+async function saveDraftEdit(id) {{
+  const body = document.getElementById('draft-body-' + id).value;
+  try {{
+    await api('/ui/api/drafts/' + id + '/edit', {{ method: 'POST', body: {{ body }} }});
+    toast('Draft #' + id + ' updated.');
+    refreshAll();
+  }} catch (e) {{ toast(e.message, true); }}
+}}
+
+async function approveDraft(id) {{
+  const body = document.getElementById('draft-body-' + id).value;
+  if (!confirm('Send this iMessage right now?\\n\\n' + body)) return;
+  try {{
+    await api('/ui/api/drafts/' + id + '/edit', {{ method: 'POST', body: {{ body }} }});
+    await api('/ui/api/drafts/' + id + '/approve', {{ method: 'POST' }});
+    toast('Draft #' + id + ' approved and sent!');
+    refreshAll();
+  }} catch (e) {{ toast('Send failed: ' + e.message, true); }}
+}}
+
+async function rejectDraft(id) {{
+  try {{
+    await api('/ui/api/drafts/' + id + '/reject', {{ method: 'POST' }});
+    toast('Draft #' + id + ' discarded.');
+    refreshAll();
+  }} catch (e) {{ toast(e.message, true); }}
+}}
+
+async function syncStaged(id, destination) {{
+  try {{
+    const res = await api('/ui/api/staged/' + id + '/sync', {{ method: 'POST', body: {{ destination }} }});
+    toast('Synced item #' + id + ' -> ' + destination);
+    refreshAll();
+  }} catch (e) {{ toast('Sync failed: ' + e.message, true); }}
+}}
+
+async function dismissStaged(id) {{
+  try {{
+    await api('/ui/api/staged/' + id + '/dismiss', {{ method: 'POST' }});
+    toast('Dismissed item #' + id);
+    refreshAll();
+  }} catch (e) {{ toast(e.message, true); }}
+}}
+
+async function reviewMemory(id, action) {{
+  try {{
+    await api('/ui/api/memories/' + id + '/review', {{ method: 'POST', body: {{ action }} }});
+    toast('Memory #' + id + ' -> ' + action);
+    refreshAll();
+  }} catch (e) {{ toast(e.message, true); }}
+}}
+
+async function addDirectMemory() {{
+  const content = document.getElementById('mem-content').value.trim();
+  if (!content) return toast('Enter memory text first.', true);
+  try {{
+    await api('/ui/api/memories/add', {{
+      method: 'POST',
+      body: {{
+        contact_handle: document.getElementById('mem-contact').value.trim(),
+        title: document.getElementById('mem-title').value.trim(),
+        category: document.getElementById('mem-cat').value,
+        content,
+      }},
+    }});
+    document.getElementById('mem-content').value = '';
+    toast('Saved verified memory and synced Markdown vault.');
+    refreshAll();
+  }} catch (e) {{ toast(e.message, true); }}
+}}
+
+async function runTriageNow() {{
+  try {{
+    const res = await api('/ui/api/triage-now', {{ method: 'POST' }});
+    toast(res.ok ? `Triage complete: processed ${{res.processed}} new message(s).` : (res.error || 'Unable to triage'), !res.ok);
+    refreshAll();
+  }} catch (e) {{ toast(e.message, true); }}
+}}
+
+async function syncVault() {{
+  try {{
+    const res = await api('/ui/api/vault-sync', {{ method: 'POST' }});
+    toast(`Synced ${{res.files_written}} Markdown file(s) to vault/.`);
+  }} catch (e) {{ toast(e.message, true); }}
+}}
+
+refreshAll();
+setInterval(refreshAll, 15000);
+</script>
+</body>
+</html>
+"""

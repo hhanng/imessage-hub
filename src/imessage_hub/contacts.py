@@ -1,0 +1,147 @@
+"""macOS Apple Contacts resolver with handle normalization and local alias overrides."""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+import time
+from pathlib import Path
+
+from imessage_hub.db import HubDB
+
+_NON_DIGIT_RE = re.compile(r"\D+")
+
+
+def normalize_handle(handle: str) -> str:
+    """Normalize phone numbers to last 10 digits (or full digits if short) and emails to lowercase."""
+    h = (handle or "").strip()
+    if not h:
+        return ""
+    if "@" in h:
+        return h.lower()
+    digits = _NON_DIGIT_RE.sub("", h)
+    if len(digits) >= 10:
+        return digits[-10:]
+    return digits or h.lower()
+
+
+class ContactsResolver:
+    """Resolves raw phone/email handles to display names via Apple Contacts + local policies."""
+
+    def __init__(self, db: HubDB | None = None, cache_ttl_seconds: int = 300) -> None:
+        self.db = db
+        self.cache_ttl_seconds = cache_ttl_seconds
+        self._cache: dict[str, str] = {}
+        self._last_loaded: float = 0.0
+        self._addressbook_accessible: bool = False
+
+    def _discover_addressbook_dbs(self) -> list[Path]:
+        base = Path.home() / "Library" / "Application Support" / "AddressBook"
+        if not base.exists():
+            return []
+        candidates: list[Path] = []
+        root_db = base / "AddressBook-v22.abcddb"
+        if root_db.exists():
+            candidates.append(root_db)
+        sources_dir = base / "Sources"
+        if sources_dir.exists():
+            try:
+                for p in sources_dir.glob("*/AddressBook-v22.abcddb"):
+                    candidates.append(p)
+            except PermissionError:
+                pass
+        return candidates
+
+    def refresh(self, force: bool = False) -> None:
+        now = time.monotonic()
+        if not force and self._cache and (now - self._last_loaded) < self.cache_ttl_seconds:
+            return
+
+        mapping: dict[str, str] = {}
+        accessible = False
+
+        for db_path in self._discover_addressbook_dbs():
+            try:
+                conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)
+                accessible = True
+                try:
+                    # Phone numbers
+                    for row in conn.execute(
+                        """
+                        SELECT r.ZFIRSTNAME, r.ZLASTNAME, r.ZORGANIZATION, r.ZNICKNAME, p.ZFULLNUMBER
+                        FROM ZABCDRECORD r
+                        JOIN ZABCDPHONENUMBER p ON p.ZOWNER = r.Z_PK
+                        WHERE p.ZFULLNUMBER IS NOT NULL
+                        """
+                    ):
+                        name = self._format_name(*row[:4])
+                        norm = normalize_handle(str(row[4]))
+                        if name and norm:
+                            mapping.setdefault(norm, name)
+
+                    # Email addresses
+                    for row in conn.execute(
+                        """
+                        SELECT r.ZFIRSTNAME, r.ZLASTNAME, r.ZORGANIZATION, r.ZNICKNAME, e.ZADDRESSNORMALIZED
+                        FROM ZABCDRECORD r
+                        JOIN ZABCDEMAILADDRESS e ON e.ZOWNER = r.Z_PK
+                        WHERE e.ZADDRESSNORMALIZED IS NOT NULL
+                        """
+                    ):
+                        name = self._format_name(*row[:4])
+                        norm = normalize_handle(str(row[4]))
+                        if name and norm:
+                            mapping.setdefault(norm, name)
+                finally:
+                    conn.close()
+            except Exception:
+                continue
+
+        # Local contact_policies overrides always win
+        if self.db is not None:
+            for policy in self.db.list_contact_policies():
+                norm = normalize_handle(policy["handle"])
+                preferred = (policy.get("alias") or policy.get("display_name") or "").strip()
+                if norm and preferred:
+                    mapping[norm] = preferred
+
+        self._cache = mapping
+        self._addressbook_accessible = accessible
+        self._last_loaded = now
+
+    @staticmethod
+    def _format_name(
+        first: str | None,
+        last: str | None,
+        org: str | None,
+        nickname: str | None,
+    ) -> str:
+        full = " ".join(part.strip() for part in (first or "", last or "") if part and part.strip())
+        if full:
+            return full
+        if nickname and nickname.strip():
+            return nickname.strip()
+        if org and org.strip():
+            return org.strip()
+        return ""
+
+    @property
+    def addressbook_accessible(self) -> bool:
+        self.refresh()
+        return self._addressbook_accessible
+
+    def resolve(self, handle: str | None) -> str:
+        """Return display name if known, else the original handle."""
+        if not handle:
+            return "Unknown"
+        self.refresh()
+        norm = normalize_handle(handle)
+        return self._cache.get(norm, handle)
+
+    def find_handles_by_name(self, query: str) -> list[tuple[str, str]]:
+        """Find (normalized_handle, display_name) pairs matching a contact name query."""
+        q = query.strip().lower()
+        if not q:
+            return []
+        self.refresh()
+        return [(h, name) for h, name in self._cache.items() if q in name.lower()]

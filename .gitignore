@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+dist/
+build/
+
+# Local runtime state & secrets (stored in ~/.imessage-hub by default)
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+token
+outbox_secret
+*.log
+
+# Personal vault notes & outbox payloads (never commit user message data)
+vault/contacts/*.md
+vault/digests/*.md
+vault/events/*.md
+outbox/pending/*.json
+outbox/sent/*.json
+outbox/rejected/*.json
+
+# macOS
+.DS_Store

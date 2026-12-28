@@ -1,0 +1,79 @@
+# Copy to ~/.imessage-hub/config.toml (automatically created by `imessage-hub setup` or `imessage-hub init`)
+
+[paths]
+# Local non-synced directory for SQLite WAL database, auth tokens (0600), and logs
+data_dir = "~/.imessage-hub"
+# Human-readable Markdown knowledge vault (point to an Obsidian or Google Drive folder if desired)
+vault_dir = "~/.imessage-hub/vault"
+# Signed outbox directory watched for optional Gemini iOS / Google Drive bridge
+outbox_dir = "~/.imessage-hub/outbox"
+# macOS Messages database
+chat_db_path = "~/Library/Messages/chat.db"
+# imsg binary path (auto-detected if omitted; usually /opt/homebrew/bin/imsg on Apple Silicon)
+imsg_bin = "/opt/homebrew/bin/imsg"
+
+[server]
+# Strictly loopback — never expose on 0.0.0.0
+host = "127.0.0.1"
+port = 8765
+
+[security]
+# Approval mode for interactive MCP send requests:
+#   "session_aware" -> Direct commands fast-send when clean; forces macOS popup if external texts were read
+#   "mac_dialog"    -> Always pops native macOS modal dialog clicked physically by you
+#   "web_only"      -> Queues draft for one-click approval in the local Web Inbox (http://127.0.0.1:8765)
+send_approval_mode = "session_aware"
+# Duration (seconds) a session stays tainted after reading untrusted external iMessages
+taint_window_seconds = 600
+# Optional: your own phone number / Apple ID email for Note-to-Self commands (`YES <id>`, `/gem ...`) and receipts
+# Example: owner_handles = ["+15550109999", "you@example.com"]
+owner_handles = []
+self_chat_command_prefix = "/gem"
+enable_drive_outbox_bridge = true
+enable_self_chat_commands = true
+# Require native macOS dialog before syncing staged items sourced from external iMessages via MCP
+confirm_external_sync_via_dialog = true
+# Strip/redact 2FA and OTP verification codes locally before any LLM sees them
+redact_otp_codes = true
+# Skip background LLM triage on automated short-code senders (e.g., 5-6 digit SMS senders)
+skip_short_code_triage = true
+# Max outbound messages allowed per hour as an extra safety circuit-breaker
+max_sends_per_hour = 20
+# Dialog timeout in seconds
+approval_dialog_timeout_seconds = 120
+
+[watcher]
+enabled = true
+# Poll/catch-up interval in seconds (runs alongside `imsg watch` live streaming)
+catchup_interval_seconds = 30
+# Show a lightweight macOS notification for high-urgency messages or prompt-injection alerts
+desktop_notifications = true
+# Also extract commitments/events from messages you send (tagged higher trust: user_sent_message)
+extract_from_sent_messages = true
+# Number of previous messages included as context when triaging an incoming text
+context_window_messages = 6
+
+[extractor]
+# Pluggable background extraction backend (toggle anytime via Web UI or `imessage-hub backend <name>`):
+#   "gemini"    -> Gemini API (uses GEMINI_API_KEY in ~/.imessage-hub/.env) or `gemini` CLI fallback
+#   "ollama"    -> 100% local LLM via Ollama (zero cloud calls, free)
+#   "claude"    -> Anthropic API (uses ANTHROPIC_API_KEY in ~/.imessage-hub/.env) or `claude -p --tools ""`
+#   "heuristic" -> Zero-LLM deterministic regex/date/action extractor (offline, free, zero RAM)
+backend = "gemini"
+# Model name for the chosen backend:
+#   gemini: "gemini-3.1-flash-lite" (cheapest active Gemini) or "gemini-3.5-flash-lite"
+#   ollama: "gemma3:4b" or "qwen3:4b" (fast, fits 100% in Apple Silicon GPU memory)
+#   claude: "claude-sonnet-4-20250514"
+model = "gemini-3.1-flash-lite"
+ollama_url = "http://127.0.0.1:11434"
+timeout_seconds = 45
+# If the configured LLM backend fails or lacks credentials, fall back to heuristic extraction
+fallback_to_heuristic = true
+
+[integrations]
+# Default Apple Calendar name when syncing staged calendar events
+apple_calendar_name = "Home"
+# Default Apple Reminders list when syncing staged reminders via remindctl
+apple_reminders_list = "Reminders"
+# Default Apple Notes folder when syncing staged context notes
+apple_notes_folder = "iMessage Context"

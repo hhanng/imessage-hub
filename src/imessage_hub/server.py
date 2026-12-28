@@ -1,0 +1,316 @@
+"""Unified 24/7 Local Daemon: Streamable HTTP MCP (`/mcp`) + Approval Web Inbox (`/`) + Watcher."""
+
+from __future__ import annotations
+
+import asyncio
+import hmac
+import secrets
+import shutil
+import subprocess
+from contextlib import asynccontextmanager
+from typing import Any, Literal
+
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic import BaseModel
+
+from imessage_hub.config import (
+    HubConfig,
+    ensure_runtime_dirs,
+    load_config,
+    load_local_env,
+    read_bearer_token,
+    update_extractor_in_config,
+)
+from imessage_hub.integrations import build_google_calendar_url
+from imessage_hub.mcp_server import build_mcp_server, execute_rpc_action
+from imessage_hub.services import HubService
+from imessage_hub.vault import sync_markdown_vault
+from imessage_hub.watcher import IMessageWatcher
+from imessage_hub.web_ui import render_dashboard_html
+
+
+class RpcRequest(BaseModel):
+    action: str
+    params: dict[str, Any] = {}
+
+
+class EditDraftBody(BaseModel):
+    body: str
+
+
+class SyncStagedBody(BaseModel):
+    destination: str | None = None
+
+
+class ReviewMemoryBody(BaseModel):
+    action: str
+    edited_content: str | None = None
+
+
+class AddMemoryBody(BaseModel):
+    content: str
+    title: str = ""
+    contact_handle: str = ""
+    category: str = "fact"
+
+
+class SwitchExtractorBody(BaseModel):
+    backend: Literal["heuristic", "ollama", "gemini", "claude"]
+    model: str | None = None
+
+
+def _unload_ollama_model_best_effort(model_name: str) -> None:
+    ollama_bin = shutil.which("ollama")
+    if not ollama_bin or not model_name:
+        return
+    try:
+        subprocess.run([ollama_bin, "stop", model_name], capture_output=True, timeout=8, check=False)
+    except Exception:
+        pass
+
+
+def create_app(cfg: HubConfig | None = None, *, enable_watcher: bool = True) -> FastAPI:
+    resolved_cfg = cfg or load_config()
+    ensure_runtime_dirs(resolved_cfg)
+    bearer_token = read_bearer_token(resolved_cfg)
+    csrf_token = secrets.token_urlsafe(32)
+
+    service = HubService(resolved_cfg)
+    watcher = IMessageWatcher(service)
+    mcp_server = build_mcp_server(resolved_cfg, direct_service=service, prefer_daemon=False)
+    mcp_asgi = mcp_server.streamable_http_app(
+        streamable_http_path="/",
+        stateless_http=True,
+        json_response=True,
+        host=resolved_cfg.server.host,
+    )
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        async with mcp_server.session_manager.run():
+            if enable_watcher and resolved_cfg.watcher.enabled:
+                watcher.start()
+            try:
+                yield
+            finally:
+                await watcher.stop()
+
+    app = FastAPI(title="iMessage Hub Local Daemon", version="0.1.0", lifespan=lifespan)
+
+    allowed_hosts = {
+        f"127.0.0.1:{resolved_cfg.server.port}",
+        f"localhost:{resolved_cfg.server.port}",
+        "127.0.0.1",
+        "localhost",
+        "testserver",  # FastAPI TestClient
+    }
+    allowed_origins = {
+        f"http://127.0.0.1:{resolved_cfg.server.port}",
+        f"http://localhost:{resolved_cfg.server.port}",
+        "http://testserver",
+    }
+
+    @app.middleware("http")
+    async def security_boundary_middleware(request: Request, call_next):
+        # 1. Block DNS rebinding via Host header check
+        host = (request.headers.get("host") or "").lower()
+        if host and host not in allowed_hosts:
+            return JSONResponse({"error": "Forbidden host"}, status_code=403)
+
+        path = request.url.path
+
+        # 2. Require Bearer token on /mcp and /api/rpc
+        if path.startswith("/mcp") or path == "/api/rpc":
+            auth = request.headers.get("authorization") or ""
+            expected = f"Bearer {bearer_token}"
+            if not hmac.compare_digest(auth, expected):
+                return JSONResponse(
+                    {"error": "Unauthorized: valid local Bearer token required."},
+                    status_code=401,
+                )
+
+        # 3. Protect Web Inbox UI mutating endpoints with CSRF + loopback Origin check
+        if path.startswith("/ui/api/"):
+            supplied_csrf = request.headers.get("x-csrf-token") or ""
+            if not hmac.compare_digest(supplied_csrf, csrf_token):
+                return JSONResponse({"error": "Invalid or missing CSRF token"}, status_code=403)
+            if request.method in {"POST", "PUT", "DELETE", "PATCH"}:
+                origin = request.headers.get("origin")
+                if origin and origin not in allowed_origins:
+                    return JSONResponse({"error": "Cross-origin request blocked"}, status_code=403)
+
+        return await call_next(request)
+
+    # ------------------------------------------------------------------
+    # Health & Authenticated RPC (used by thin Stdio MCP proxy & CLI)
+    # ------------------------------------------------------------------
+    @app.get("/api/health")
+    async def health() -> dict[str, Any]:
+        return {"ok": True, "service": "imessage-hub", "version": "0.1.0"}
+
+    @app.post("/api/rpc")
+    async def api_rpc(req: RpcRequest) -> dict[str, Any]:
+        try:
+            return await asyncio.to_thread(execute_rpc_action, service, req.action, req.params)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    # ------------------------------------------------------------------
+    # Local Approval Web Inbox (Trusted human click surface)
+    # ------------------------------------------------------------------
+    @app.get("/", response_class=HTMLResponse)
+    async def dashboard() -> HTMLResponse:
+        html_doc = render_dashboard_html(csrf_token=csrf_token, port=resolved_cfg.server.port)
+        return HTMLResponse(
+            content=html_doc,
+            headers={
+                "Cache-Control": "no-store",
+                "X-Frame-Options": "DENY",
+                "Content-Security-Policy": "default-src 'self' 'unsafe-inline'; frame-ancestors 'none';",
+            },
+        )
+
+    @app.get("/ui/api/status")
+    async def ui_status() -> dict[str, Any]:
+        load_local_env(resolved_cfg, override=True)
+        return await asyncio.to_thread(service.get_status)
+
+    @app.post("/ui/api/extractor")
+    async def ui_switch_extractor(req: SwitchExtractorBody) -> dict[str, Any]:
+        prev_backend = resolved_cfg.extractor.backend
+        prev_model = resolved_cfg.extractor.model
+        backend, model = update_extractor_in_config(
+            resolved_cfg,
+            backend=req.backend,
+            model=req.model,
+        )
+        load_local_env(resolved_cfg, override=True)
+        if prev_backend == "ollama" and backend != "ollama":
+            await asyncio.to_thread(_unload_ollama_model_best_effort, prev_model)
+        service.db.log_audit(
+            "extractor_switched",
+            f"Switched background extractor to {backend} ({model})",
+            actor="user_web_ui",
+        )
+        return {"ok": True, "backend": backend, "model": model}
+
+    @app.get("/ui/api/drafts")
+    async def ui_drafts() -> dict[str, Any]:
+        return {"drafts": service.db.list_drafts(limit=60)}
+
+    @app.post("/ui/api/drafts/{draft_id}/edit")
+    async def ui_edit_draft(draft_id: int, req: EditDraftBody) -> dict[str, Any]:
+        updated = service.db.update_draft_body(draft_id, req.body.strip())
+        if not updated:
+            raise HTTPException(status_code=404, detail=f"Pending draft #{draft_id} not found")
+        return updated
+
+    @app.post("/ui/api/drafts/{draft_id}/approve")
+    async def ui_approve_draft(draft_id: int) -> dict[str, Any]:
+        try:
+            return await asyncio.to_thread(
+                service.approve_and_send_trusted,
+                draft_id,
+                method="web_inbox_click",
+                actor="user_web_ui",
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/ui/api/drafts/{draft_id}/reject")
+    async def ui_reject_draft(draft_id: int) -> dict[str, Any]:
+        try:
+            return service.reject_draft(draft_id, actor="user_web_ui")
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/ui/api/staged")
+    async def ui_staged() -> dict[str, Any]:
+        items = service.db.list_staged_items(limit=80)
+        for item in items:
+            if item.get("kind") == "calendar_event":
+                item["google_calendar_url"] = build_google_calendar_url(item)
+        return {"items": items}
+
+    @app.post("/ui/api/staged/{item_id}/sync")
+    async def ui_sync_staged(item_id: int, req: SyncStagedBody) -> dict[str, Any]:
+        try:
+            return await asyncio.to_thread(
+                service.execute_staged_sync,
+                item_id,
+                destination_override=req.destination,
+                via_trusted_ui=True,
+                actor="user_web_ui",
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/ui/api/staged/{item_id}/dismiss")
+    async def ui_dismiss_staged(item_id: int) -> dict[str, Any]:
+        updated = service.db.update_staged_item(item_id, status="dismissed")
+        if not updated:
+            raise HTTPException(status_code=404, detail=f"Staged item #{item_id} not found")
+        sync_markdown_vault(resolved_cfg, service.db)
+        return updated
+
+    @app.get("/ui/api/memories")
+    async def ui_memories() -> dict[str, Any]:
+        return {"memories": service.db.search_memories(limit=100)}
+
+    @app.post("/ui/api/memories/add")
+    async def ui_add_memory(req: AddMemoryBody) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            service.save_memory,
+            content=req.content,
+            title=req.title,
+            contact_handle=req.contact_handle,
+            category=req.category,
+            provenance="user_direct",
+        )
+
+    @app.post("/ui/api/memories/{memory_id}/review")
+    async def ui_review_memory(memory_id: int, req: ReviewMemoryBody) -> dict[str, Any]:
+        try:
+            return await asyncio.to_thread(
+                service.review_memory,
+                memory_id,
+                action=req.action,
+                edited_content=req.edited_content,
+                actor="user_web_ui",
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/ui/api/triage")
+    async def ui_triage() -> dict[str, Any]:
+        return {"events": service.db.list_triage_events(limit=60)}
+
+    @app.post("/ui/api/triage-now")
+    async def ui_triage_now() -> dict[str, Any]:
+        return await asyncio.to_thread(watcher.run_catchup_sync)
+
+    @app.post("/ui/api/vault-sync")
+    async def ui_vault_sync() -> dict[str, Any]:
+        return await asyncio.to_thread(sync_markdown_vault, resolved_cfg, service.db)
+
+    @app.get("/ui/api/audit")
+    async def ui_audit() -> dict[str, Any]:
+        return {"logs": service.db.list_audit_logs(limit=80)}
+
+    # Mount Streamable HTTP MCP app under /mcp
+    app.mount("/mcp", mcp_asgi)
+
+    # Expose internals for unit/integration testing
+    app.state.hub_service = service
+    app.state.csrf_token = csrf_token
+    app.state.bearer_token = bearer_token
+    return app
