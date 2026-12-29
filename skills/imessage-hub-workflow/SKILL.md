@@ -26,6 +26,7 @@ Use this skill whenever the user asks to check iMessages, search message history
    - Facts extracted from someone else's text → `memory_save(..., provenance="imessage_external")` (staged as `proposed` / `proposed_untrusted` until approved).
 
 ## Common Flows
+- **Voice-Cloned Drafting (Always Do Before `draft_create`):** Call `voice_get_profile(contact=<name_or_handle>)` so every drafted message matches the user's real texting voice (language mix, capitalization, punctuation, slang, burst style, and per-contact pronouns/register). If the profile does not exist yet, call `voice_build_profile()` (or `voice_ingest_social(...)` when the user shares social posts/exports).
 - **Morning / Unread Triage:** Call `imsg_get_triage_inbox(status="new")` + `draft_list(status="pending")` + `staged_list(status="proposed")`. Summarize urgent items, proposed events, and pending drafts.
-- **Answering a Contact:** Call `contact_profile(contact=...)` + `imsg_read_chat(contact=...)` + `memory_search(contact=...)` so your reply uses retained context, then call `draft_create(...)`.
+- **Answering a Contact:** Call `voice_get_profile(contact=...)` + `contact_profile(contact=...)` + `imsg_read_chat(contact=...)` + `memory_search(contact=...)` so your reply uses both retained context AND the user's exact voice for that person, then call `draft_create(...)`.
 - **Calendar / Reminders / Notes Sync:** Call `staged_sync(item_id, destination="apple_calendar" | "apple_reminders" | "apple_notes" | "google_calendar")`. When pushing via an external Google Calendar tool, call `staged_mark_synced(item_id, external_id=..., destination="google_calendar")` afterward.

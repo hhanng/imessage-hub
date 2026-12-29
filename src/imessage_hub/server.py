@@ -61,6 +61,11 @@ class SwitchExtractorBody(BaseModel):
     model: str | None = None
 
 
+class VoiceIngestBody(BaseModel):
+    text: str
+    source_name: str = "social"
+
+
 def _unload_ollama_model_best_effort(model_name: str) -> None:
     ollama_bin = shutil.which("ollama")
     if not ollama_bin or not model_name:
@@ -330,6 +335,23 @@ def create_app(cfg: HubConfig | None = None, *, enable_watcher: bool = True) -> 
     @app.get("/ui/api/audit")
     async def ui_audit() -> dict[str, Any]:
         return {"logs": service.db.list_audit_logs(limit=80)}
+
+    @app.get("/ui/api/voice")
+    async def ui_voice() -> dict[str, Any]:
+        return await asyncio.to_thread(service.voice.get_profile)
+
+    @app.post("/ui/api/voice/rebuild")
+    async def ui_voice_rebuild() -> dict[str, Any]:
+        return await asyncio.to_thread(service.voice.build_profile)
+
+    @app.post("/ui/api/voice/ingest")
+    async def ui_voice_ingest(req: VoiceIngestBody) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            service.voice.ingest_social,
+            text=req.text,
+            source_name=req.source_name,
+            rebuild_profile=True,
+        )
 
     # Mount Streamable HTTP MCP app under /mcp
     app.mount("/mcp", mcp_asgi)

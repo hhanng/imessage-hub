@@ -169,8 +169,92 @@ class IMessageClient:
             )
         return out
 
+    def _list_chats_via_applescript(self, limit: int = 25, query: str = "") -> list[dict[str, Any]]:
+        """Fallback chat listing via Messages.app AppleScript when chat.db lacks Full Disk Access."""
+        script = r"""
+on run argv
+    set maxCount to (item 1 of argv) as integer
+    set filterText to item 2 of argv
+    set outLines to {}
+    tell application "Messages"
+        repeat with c in every chat
+            try
+                set cid to id of c
+                set cname to ""
+                try
+                    set cname to name of c
+                    if cname is missing value then set cname to ""
+                end try
+                set pHandles to {}
+                try
+                    repeat with p in participants of c
+                        set end of pHandles to handle of p
+                    end repeat
+                end try
+                set AppleScript's text item delimiters to ","
+                set pStr to pHandles as string
+                set AppleScript's text item delimiters to ""
+                set combined to cname & " " & cid & " " & pStr
+                if filterText is "" or combined contains filterText then
+                    set end of outLines to (cid & tab & cname & tab & pStr)
+                    if (count of outLines) >= maxCount then exit repeat
+                end if
+            end try
+        end repeat
+    end tell
+    set AppleScript's text item delimiters to linefeed
+    return outLines as string
+end run
+"""
+        proc = subprocess.run(
+            ["osascript", "-", str(limit), query or ""],
+            input=script,
+            text=True,
+            capture_output=True,
+            timeout=25,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return []
+        results: list[dict[str, Any]] = []
+        for idx, line in enumerate(proc.stdout.splitlines(), start=1):
+            if not line.strip():
+                continue
+            parts = line.split("\t")
+            guid = parts[0] if len(parts) > 0 else ""
+            cname = parts[1] if len(parts) > 1 else ""
+            pstr = parts[2] if len(parts) > 2 else ""
+            handles = [p for p in pstr.split(",") if p]
+            participants = [
+                {"handle": h, "name": self.contacts.resolve(h), "service": ""}
+                for h in handles
+            ]
+            ident = guid.split(";")[-1] if ";" in guid else guid
+            display = cname or ", ".join(p["name"] for p in participants) or self.contacts.resolve(ident)
+            results.append(
+                {
+                    "chat_id": idx,
+                    "chat_identifier": ident,
+                    "guid": guid,
+                    "display_name": display,
+                    "service": "iMessage" if "iMessage" in guid else "SMS",
+                    "is_group": len(participants) > 1 or ";+;" in guid,
+                    "participants": participants,
+                    "last_message_at": "",
+                    "last_message_rowid": 0,
+                    "last_message_is_from_me": False,
+                    "last_message_preview": "",
+                    "message_count": 0,
+                    "source": "messages_applescript_fallback",
+                }
+            )
+        return results
+
     def list_chats(self, limit: int = 25, query: str = "") -> list[dict[str, Any]]:
-        conn = self._connect_ro()
+        try:
+            conn = self._connect_ro()
+        except PermissionError:
+            return self._list_chats_via_applescript(limit=limit, query=query)
         try:
             rows = conn.execute(
                 """
@@ -509,6 +593,60 @@ class IMessageClient:
         finally:
             conn.close()
 
+    def _send_via_applescript(
+        self,
+        *,
+        recipient_handle: str,
+        body: str,
+        service: str = "auto",
+    ) -> dict[str, Any]:
+        """Zero-dependency macOS Messages.app fallback using safe `on run argv` passing."""
+        script = r"""
+on run argv
+    set targetHandle to item 1 of argv
+    set msgText to item 2 of argv
+    set preferredService to item 3 of argv
+    tell application "Messages"
+        if preferredService is "sms" then
+            set targetService to first account whose service type = SMS
+            send msgText to participant targetHandle of targetService
+            return "SMS"
+        else if preferredService is "imessage" then
+            set targetService to first account whose service type = iMessage
+            send msgText to participant targetHandle of targetService
+            return "iMessage"
+        else
+            try
+                set targetService to first account whose service type = iMessage
+                send msgText to participant targetHandle of targetService
+                return "iMessage"
+            on error
+                set targetService to first account whose service type = SMS
+                send msgText to participant targetHandle of targetService
+                return "SMS"
+            end try
+        end if
+    end tell
+end run
+"""
+        proc = subprocess.run(
+            ["osascript", "-", recipient_handle, body, service.lower()],
+            input=script,
+            text=True,
+            capture_output=True,
+            timeout=25,
+            check=False,
+        )
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout or "").strip()
+            raise RuntimeError(f"AppleScript Messages send failed (rc={proc.returncode}): {err}")
+        return {
+            "sent": True,
+            "via": "applescript_fallback",
+            "service": (proc.stdout or "iMessage").strip(),
+            "recipient": recipient_handle,
+        }
+
     def send_message_now(
         self,
         *,
@@ -518,19 +656,25 @@ class IMessageClient:
         chat_id: int | None = None,
         service: str = "auto",
     ) -> dict[str, Any]:
-        """Execute outbound send via `imsg send --json` (text and/or photo/video/file attachment).
+        """Execute outbound send via `imsg send --json` (or safe AppleScript fallback for text).
 
         IMPORTANT: Never call this directly from an MCP tool or watcher!
         Only the approval gateway in `services.py` may invoke this after human approval.
         """
-        imsg_bin = shutil.which(self.cfg.paths.imsg_bin) or shutil.which("imsg")
-        if not imsg_bin:
-            raise RuntimeError(
-                f"imsg CLI not found at {self.cfg.paths.imsg_bin}. Install via Homebrew or configure paths.imsg_bin."
-            )
-
         if not body and not attachment_path:
             raise ValueError("Cannot send an empty message without text or an attachment.")
+
+        imsg_bin = shutil.which(self.cfg.paths.imsg_bin) or shutil.which("imsg")
+        if not imsg_bin:
+            if attachment_path:
+                raise RuntimeError(
+                    f"imsg CLI not found at {self.cfg.paths.imsg_bin}. Install via `brew install steipete/tap/imsg` to send attachments."
+                )
+            return self._send_via_applescript(
+                recipient_handle=recipient_handle,
+                body=body,
+                service=service,
+            )
 
         cmd = [imsg_bin, "send", "--json"]
         if body:

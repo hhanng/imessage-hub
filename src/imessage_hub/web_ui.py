@@ -99,6 +99,149 @@ def render_dashboard_html(*, csrf_token: str, port: int) -> str:
     gap: 12px;
     margin-bottom: 18px;
   }}
+  .flow-hero {{
+    background: linear-gradient(135deg, #131826 0%, #192033 100%);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 20px 24px;
+    margin-bottom: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    overflow-x: auto;
+  }}
+  .flow-node {{
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 108px;
+    flex-shrink: 0;
+    text-align: center;
+    gap: 8px;
+  }}
+  @media (max-width: 680px) {{
+    .flow-hero {{ padding: 14px 12px; gap: 6px; }}
+    .flow-node {{ min-width: 86px; }}
+    .flow-icon {{ width: 50px; height: 50px; border-radius: 13px; }}
+    .flow-title {{ font-size: 12px; }}
+    .flow-node .pill {{ font-size: 10px; padding: 2px 7px; }}
+    .flow-beam {{ min-width: 28px; }}
+  }}
+  .flow-icon {{
+    position: relative;
+    width: 62px;
+    height: 62px;
+    border-radius: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid #334155;
+    background: #1b2234;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+  }}
+  .flow-icon.ai-grid {{
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+    padding: 8px;
+  }}
+  .ai-tile {{
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 800;
+    color: #fff;
+  }}
+  .flow-icon.hub {{
+    background: linear-gradient(145deg, #1e293b, #0f172a);
+    border-color: rgba(59, 130, 246, 0.55);
+  }}
+  .flow-icon.imsg {{
+    background: linear-gradient(145deg, #4ade80, #22c55e);
+    border-color: rgba(74, 222, 128, 0.6);
+  }}
+  .badge-247 {{
+    position: absolute;
+    right: -10px;
+    bottom: -6px;
+    background: #22c55e;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 800;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 2px solid #141927;
+  }}
+  .flow-title {{ font-weight: 700; font-size: 14px; color: var(--text); }}
+  .flow-beam {{
+    flex: 1;
+    min-width: 72px;
+    height: 24px;
+    position: relative;
+    display: flex;
+    align-items: center;
+  }}
+  .flow-track {{
+    width: 100%;
+    height: 3px;
+    border-radius: 999px;
+    position: relative;
+    overflow: hidden;
+  }}
+  .flow-track.blue {{ background: rgba(59, 130, 246, 0.25); }}
+  .flow-track.green {{ background: rgba(34, 197, 94, 0.25); }}
+  .flow-pulse {{
+    position: absolute;
+    top: -1px;
+    left: -35%;
+    width: 42%;
+    height: 5px;
+    border-radius: 999px;
+    animation: beamMove 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }}
+  .flow-track.blue .flow-pulse {{
+    background: linear-gradient(90deg, transparent, #60a5fa, #93c5fd, transparent);
+    box-shadow: 0 0 12px #3b82f6;
+  }}
+  .flow-track.green .flow-pulse {{
+    background: linear-gradient(90deg, transparent, #4ade80, #bbf7d0, transparent);
+    box-shadow: 0 0 12px #22c55e;
+    animation-delay: 0.9s;
+  }}
+  .flow-arrow {{
+    width: 0;
+    height: 0;
+    border-top: 5px solid transparent;
+    border-bottom: 5px solid transparent;
+    margin-left: -1px;
+  }}
+  .flow-arrow.blue {{ border-left: 8px solid #3b82f6; }}
+  .flow-arrow.green {{ border-left: 8px solid #22c55e; }}
+  .voice-bars {{ display: flex; align-items: center; gap: 3px; height: 28px; }}
+  .voice-bars span {{
+    width: 4px;
+    border-radius: 999px;
+    background: #60a5fa;
+    animation: eqPulse 1.4s ease-in-out infinite;
+  }}
+  .voice-bars span:nth-child(1) {{ height: 10px; animation-delay: 0s; }}
+  .voice-bars span:nth-child(2) {{ height: 22px; animation-delay: 0.15s; background: #93c5fd; }}
+  .voice-bars span:nth-child(3) {{ height: 28px; animation-delay: 0.3s; background: #3b82f6; }}
+  .voice-bars span:nth-child(4) {{ height: 18px; animation-delay: 0.45s; background: #93c5fd; }}
+  .voice-bars span:nth-child(5) {{ height: 12px; animation-delay: 0.6s; }}
+  @keyframes beamMove {{
+    0% {{ left: -40%; opacity: 0; }}
+    15% {{ opacity: 1; }}
+    85% {{ opacity: 1; }}
+    100% {{ left: 105%; opacity: 0; }}
+  }}
+  @keyframes eqPulse {{
+    0%, 100% {{ transform: scaleY(0.65); opacity: 0.8; }}
+    50% {{ transform: scaleY(1.1); opacity: 1; }}
+  }}
   .stat-card {{
     background: var(--panel);
     border: 1px solid var(--border);
@@ -247,6 +390,46 @@ def render_dashboard_html(*, csrf_token: str, port: int) -> str:
 <main>
   <div id="fda-banner" class="banner"></div>
 
+  <div class="flow-hero" aria-label="Animated AI to Voice Twin Hub to iMessage pipeline">
+    <div class="flow-node">
+      <div class="flow-icon ai-grid">
+        <div class="ai-tile" style="background:#d97757">✳</div>
+        <div class="ai-tile" style="background:linear-gradient(135deg,#6366f1,#3b82f6)">✦</div>
+        <div class="ai-tile" style="background:#10a37f">◎</div>
+        <div class="ai-tile" style="background:#0f172a;border:1px solid #475569">HH</div>
+      </div>
+      <div class="flow-title">Han Han + AI</div>
+      <span class="pill" id="flow-ai-pill">Antigravity · Claude</span>
+    </div>
+
+    <div class="flow-beam">
+      <div class="flow-track blue"><div class="flow-pulse"></div></div>
+      <div class="flow-arrow blue"></div>
+    </div>
+
+    <div class="flow-node">
+      <div class="flow-icon hub">
+        <div class="voice-bars"><span></span><span></span><span></span><span></span><span></span></div>
+        <span class="badge-247">24/7</span>
+      </div>
+      <div class="flow-title">Voice Twin Hub</div>
+      <span class="pill" id="flow-voice-pill" style="background:rgba(59,130,246,0.2);border-color:rgba(59,130,246,0.45);color:#93c5fd">MCP · 22 Tools</span>
+    </div>
+
+    <div class="flow-beam">
+      <div class="flow-track green"><div class="flow-pulse"></div></div>
+      <div class="flow-arrow green"></div>
+    </div>
+
+    <div class="flow-node">
+      <div class="flow-icon imsg">
+        <svg width="32" height="32" viewBox="0 0 36 36" fill="none"><path d="M18 5C10.3 5 4 10.1 4 16.4c0 3.5 2 6.7 5.1 8.8-.3 1.8-1.2 3.5-2.4 4.7 2.5-.2 5.1-1.1 7.1-2.4 1.3.3 2.7.5 4.2.5 7.7 0 14-5.1 14-11.4S25.7 5 18 5z" fill="#fff"/></svg>
+      </div>
+      <div class="flow-title">iMessage</div>
+      <span class="pill ok" id="flow-sent-pill">Sent as You ✓</span>
+    </div>
+  </div>
+
   <div class="card" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:12px 16px;margin-bottom:16px;">
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
       <strong style="font-size:13px;">Background Extractor</strong>
@@ -275,6 +458,7 @@ def render_dashboard_html(*, csrf_token: str, port: int) -> str:
     <button class="tab" data-tab="staged" onclick="switchTab('staged')">Events, Reminders & Notes</button>
     <button class="tab" data-tab="memories" onclick="switchTab('memories')">Memories & Context</button>
     <button class="tab" data-tab="triage" onclick="switchTab('triage')">24/7 Triage & Alerts</button>
+    <button class="tab" data-tab="voice" onclick="switchTab('voice')">Voice Twin</button>
     <button class="tab" data-tab="audit" onclick="switchTab('audit')">Security Audit Log</button>
   </div>
 
@@ -282,6 +466,7 @@ def render_dashboard_html(*, csrf_token: str, port: int) -> str:
   <section id="tab-staged" style="display:none"></section>
   <section id="tab-memories" style="display:none"></section>
   <section id="tab-triage" style="display:none"></section>
+  <section id="tab-voice" style="display:none"></section>
   <section id="tab-audit" style="display:none"></section>
 </main>
 
@@ -374,19 +559,20 @@ async function api(path, opts = {{}}) {{
 function switchTab(name) {{
   activeTab = name;
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
-  ['drafts', 'staged', 'memories', 'triage', 'audit'].forEach(t => {{
+  ['drafts', 'staged', 'memories', 'triage', 'voice', 'audit'].forEach(t => {{
     document.getElementById('tab-' + t).style.display = t === name ? 'block' : 'none';
   }});
 }}
 
 async function refreshAll() {{
   try {{
-    const [status, drafts, staged, memories, triage, audit] = await Promise.all([
+    const [status, drafts, staged, memories, triage, voice, audit] = await Promise.all([
       api('/ui/api/status'),
       api('/ui/api/drafts'),
       api('/ui/api/staged'),
       api('/ui/api/memories'),
       api('/ui/api/triage'),
+      api('/ui/api/voice'),
       api('/ui/api/audit'),
     ]);
     renderStatus(status);
@@ -394,6 +580,7 @@ async function refreshAll() {{
     renderStaged(staged.items || []);
     renderMemories(memories.memories || []);
     renderTriage(triage.events || []);
+    renderVoice(voice || {{}});
     renderAudit(audit.logs || []);
   }} catch (err) {{
     toast('Refresh failed: ' + err.message, true);
@@ -721,6 +908,67 @@ async function syncVault() {{
   try {{
     const res = await api('/ui/api/vault-sync', {{ method: 'POST' }});
     toast(`Synced ${{res.files_written}} Markdown file(s) to vault/.`);
+  }} catch (e) {{ toast(e.message, true); }}
+}}
+
+function renderVoice(v) {{
+  const el = document.getElementById('tab-voice');
+  const p = v && v.profile;
+  const headerCard = `
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
+        <div>
+          <strong>Personal Voice Twin</strong>
+          <div class="meta">Learns your exact texting tone from sent iMessages + social media (${{esc(v.social_dir || '~/.imessage-hub/social')}})</div>
+        </div>
+        <button class="primary" onclick="rebuildVoice()">Scan iMessages & Rebuild Voice</button>
+      </div>
+      <div style="margin-top:10px;">
+        <div class="meta" style="margin-bottom:6px;">Paste social media posts / captions / tweets (one per line) to blend into your voice:</div>
+        <div style="display:flex;gap:8px;margin-bottom:8px;">
+          <input id="voice-source" type="text" value="social" placeholder="Source (instagram, x, threads)" style="width:180px;margin:0;" />
+        </div>
+        <textarea id="voice-text" rows="3" placeholder="Paste your posts or messages here..."></textarea>
+        <div style="margin-top:8px;"><button onclick="ingestVoiceSocial()">Add Social Samples & Rebuild</button></div>
+      </div>
+    </div>`;
+  if (!p) {{
+    const vp = document.getElementById('flow-voice-pill');
+    if (vp) vp.textContent = 'MCP · Voice Pending';
+    el.innerHTML = headerCard + `<div class="card"><div class="meta">${{esc(v.message || 'Voice profile not built yet. Click "Scan iMessages & Rebuild Voice" after granting Full Disk Access, or paste social media posts above.')}}</div></div>`;
+    return;
+  }}
+  const vp = document.getElementById('flow-voice-pill');
+  if (vp) vp.textContent = `Voice Twin · ${{p.total_samples}} msgs`;
+  const guideHtml = `<pre style="white-space:pre-wrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:var(--panel-2);padding:14px;border-radius:8px;border:1px solid var(--border);overflow-x:auto;">${{esc(v.voice_guide || '')}}</pre>`;
+  el.innerHTML = headerCard + `<div class="card">${{guideHtml}}</div>`;
+}}
+
+async function rebuildVoice() {{
+  try {{
+    const res = await api('/ui/api/voice/rebuild', {{ method: 'POST' }});
+    if (res.ok) {{
+      toast(`Voice profile rebuilt from ${{res.total_samples}} samples!`);
+    }} else {{
+      toast(res.error || 'Could not rebuild voice profile', true);
+    }}
+    refreshAll();
+  }} catch (e) {{ toast(e.message, true); }}
+}}
+
+async function ingestVoiceSocial() {{
+  const text = (document.getElementById('voice-text')?.value || '').trim();
+  const source_name = (document.getElementById('voice-source')?.value || 'social').trim();
+  if (!text) return toast('Paste some posts/messages first.', true);
+  try {{
+    const res = await api('/ui/api/voice/ingest', {{ method: 'POST', body: {{ text, source_name }} }});
+    if (res.ok) {{
+      document.getElementById('voice-text').value = '';
+      toast(`Added social samples! Total: ${{res.total_samples}} samples.`);
+    }} else {{
+      toast(res.error || 'Failed to ingest social text', true);
+    }}
+    refreshAll();
   }} catch (e) {{ toast(e.message, true); }}
 }}
 

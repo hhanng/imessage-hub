@@ -57,6 +57,18 @@ class PathsConfig(BaseModel):
     def log_dir(self) -> Path:
         return self.data_dir / "logs"
 
+    @property
+    def voice_profile_path(self) -> Path:
+        return self.data_dir / "voice_profile.json"
+
+    @property
+    def voice_guide_path(self) -> Path:
+        return self.vault_dir / "voice_profile.md"
+
+    @property
+    def social_dir(self) -> Path:
+        return self.data_dir / "social"
+
 
 class ServerConfig(BaseModel):
     host: str = "127.0.0.1"

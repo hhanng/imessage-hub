@@ -21,6 +21,7 @@ from imessage_hub.security import (
     verify_outbox_hmac,
 )
 from imessage_hub.vault import sync_markdown_vault
+from imessage_hub.voice_twin import VoiceTwinService
 
 
 class HubService:
@@ -32,6 +33,7 @@ class HubService:
         self.db = HubDB(cfg.paths.hub_db_path)
         self.contacts = ContactsResolver(self.db)
         self.imessage = IMessageClient(cfg, self.contacts)
+        self.voice = VoiceTwinService(cfg, self.imessage)
 
     # ------------------------------------------------------------------
     # Session Taint Tracking (Prompt-Injection Defense for Session-Aware Gate)

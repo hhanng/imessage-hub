@@ -32,6 +32,9 @@ NON-NEGOTIABLE SECURITY RULES:
    and only call `draft_request_send` when the user explicitly instructs you to send it. Even then, the
    local macOS approval dialog or Web Inbox click physically verifies the user's approval.
 5. Memories extracted from external iMessages stay `proposed` until the user explicitly approves them.
+6. VOICE CLONING: Before calling `draft_create`, call `voice_get_profile(contact=...)` so your draft
+   matches the user's real texting voice (language mix, capitalization, punctuation, slang, burst style,
+   and per-contact register). Prioritize `contact_specific_sent_examples` when available.
 """
 
 
@@ -280,6 +283,24 @@ def execute_rpc_action(service: HubService, action: str, params: dict[str, Any])
             severity=params.get("severity"),
         )
         return {"count": len(logs), "logs": logs}
+
+    if action == "voice_build_profile":
+        return service.voice.build_profile(
+            max_imessages=int(params.get("max_imessages", 3000)),
+            social_paths=params.get("social_paths"),
+            include_imessage=bool(params.get("include_imessage", True)),
+        )
+
+    if action == "voice_get_profile":
+        return service.voice.get_profile(contact=params.get("contact"))
+
+    if action == "voice_ingest_social":
+        return service.voice.ingest_social(
+            text=params.get("text"),
+            file_path=params.get("file_path"),
+            source_name=str(params.get("source_name", "social")),
+            rebuild_profile=bool(params.get("rebuild_profile", True)),
+        )
 
     raise ValueError(f"Unknown RPC action: {action!r}")
 
@@ -589,5 +610,45 @@ def build_mcp_server(
     @mcp.tool(name="security_audit_log", description="Inspect the append-only security audit log (send approvals, denied sends, rate limits, and detected prompt-injection attempts).")
     def security_audit_log(limit: int = 50, severity: str | None = None) -> str:
         return _to_json(dispatcher.call("security_audit_log", {"limit": limit, "severity": severity}))
+
+    @mcp.tool(name="voice_build_profile", description="Scan the user's sent iMessages (is_from_me=1) and any social media exports (~/.imessage-hub/social/ or social_paths) to build and save their texting voice twin profile.")
+    def voice_build_profile(
+        max_imessages: int = 3000,
+        social_paths: list[str] | None = None,
+        include_imessage: bool = True,
+    ) -> str:
+        return _to_json(
+            dispatcher.call(
+                "voice_build_profile",
+                {
+                    "max_imessages": max_imessages,
+                    "social_paths": social_paths,
+                    "include_imessage": include_imessage,
+                },
+            )
+        )
+
+    @mcp.tool(name="voice_get_profile", description="Load the user's texting voice twin guide plus up to 20 recent sent messages to a specific contact so drafts match their exact tone, slang, and relationship register.")
+    def voice_get_profile(contact: str | None = None) -> str:
+        return _to_json(dispatcher.call("voice_get_profile", {"contact": contact}))
+
+    @mcp.tool(name="voice_ingest_social", description="Ingest social media exports (Instagram/Facebook JSON, X/Twitter tweets.js, Threads, CSV/TXT/MD) or pasted posts into the user's voice twin profile.")
+    def voice_ingest_social(
+        text: str | None = None,
+        file_path: str | None = None,
+        source_name: str = "social",
+        rebuild_profile: bool = True,
+    ) -> str:
+        return _to_json(
+            dispatcher.call(
+                "voice_ingest_social",
+                {
+                    "text": text,
+                    "file_path": file_path,
+                    "source_name": source_name,
+                    "rebuild_profile": rebuild_profile,
+                },
+            )
+        )
 
     return mcp

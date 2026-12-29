@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/imessage-hub-portrait.gif" width="380" alt="iMessage Hub animated flow: Your AI Apps (Claude, Gemini, ChatGPT, Cursor + Ollama) -> 24/7 Local Hub (MCP) -> iMessage." />
+  <img src="assets/hanhan-flow.svg" width="760" alt="Han Han + AI -> Voice Twin Hub (MCP 24/7) -> iMessage (Sent as You)" />
 </p>
 
 ---
