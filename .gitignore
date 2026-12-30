@@ -15,7 +15,11 @@ build/
 .env.*
 token
 outbox_secret
+approval_secret
+owner_command_token
 *.log
+logs/
+.imessage-hub/
 
 # Personal vault notes & outbox payloads (never commit user message data)
 vault/contacts/*.md

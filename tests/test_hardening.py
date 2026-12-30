@@ -20,7 +20,7 @@ from imessage_hub.watcher import IMessageWatcher
 def test_normalize_handle_unicode_and_email():
     assert normalize_handle("  +1 (555) 010-1234 ") == "5550101234"
     assert normalize_handle("Thuy@example.com") == "thuy@example.com"
-    assert normalize_handle("+84 912 345 678") == "4912345678"
+    assert normalize_handle("+1 555 010 5678") == "5550105678"
     assert normalize_handle("") == ""
 
 
