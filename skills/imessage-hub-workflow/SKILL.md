@@ -18,7 +18,8 @@ Use this skill whenever the user asks to check iMessages, search message history
 3. **Two-Phase Send Flow (approval is mandatory):**
    - Resolve the person with `contacts_search` or `imsg_list_chats(query=..., include_previews=False)`.
    - Call `voice_get_profile(contact=...)`, then `draft_reply` or `draft_create`.
-   - Show the owner the exact draft. Call `draft_request_send(draft_id)` only when they ask to send.
+   - If the owner directly named the recipient and the message, call `send_now`. If it returns candidates, ask which person and handle. Call `send_cancel` if they change their mind during the cancel window.
+   - If you drafted the text yourself, show the owner the exact draft. Call `draft_request_send(draft_id)` only when they ask to send.
    - `draft_request_send` never delivers the message. The owner must approve in the Web Inbox, with `imessage-hub approve <id>`, a macOS dialog, or `YES <id>` in Note to Self.
 4. **Respect Memory Provenance:**
    - Facts explicitly stated or confirmed by the user → `memory_save(..., provenance="user_direct")` (stored as `active` / `verified_user`).

@@ -260,7 +260,7 @@ def test_server_auth_csrf_web_inbox_and_streamable_http_mcp(tmp_path: Path):
         )
         assert r_tools.status_code == 200, r_tools.text
         tool_names = {t["name"] for t in r_tools.json()["result"]["tools"]}
-        assert len(tool_names) == 35
+        assert len(tool_names) == 40
         assert {
             "imsg_list_chats",
             "imsg_read_chat",
@@ -273,6 +273,11 @@ def test_server_auth_csrf_web_inbox_and_streamable_http_mcp(tmp_path: Path):
             "draft_reply",
             "schedule_message",
             "followup_create",
+            "send_now",
+            "send_cancel",
+            "gif_search",
+            "gif_send",
+            "imsg_action_summary",
         }.issubset(tool_names)
 
 
@@ -283,4 +288,4 @@ async def test_mcp_stdio_tool_registration(tmp_path: Path):
     )
     mcp = build_mcp_server(cfg, prefer_daemon=False)
     tools = await mcp.list_tools()
-    assert len(tools) == 35
+    assert len(tools) == 40

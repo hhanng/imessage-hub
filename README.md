@@ -3,7 +3,7 @@
 <p align="center">
   <a href="docs/mcp-tools.md"><img src="https://img.shields.io/badge/Docs-1a1a1a?style=for-the-badge" alt="Documentation" /></a>
   <a href="SECURITY.md"><img src="https://img.shields.io/badge/Security-1a1a1a?style=for-the-badge" alt="Security" /></a>
-  <a href="docs/mcp-tools.md"><img src="https://img.shields.io/badge/MCP_Tools-35-1a1a1a?style=for-the-badge" alt="35 MCP Tools" /></a>
+  <a href="docs/mcp-tools.md"><img src="https://img.shields.io/badge/MCP_Tools-40-1a1a1a?style=for-the-badge" alt="40 MCP Tools" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-1a1a1a?style=for-the-badge" alt="MIT License" /></a>
 </p>
 
@@ -18,7 +18,9 @@
 
 ---
 
-iMessage Hub runs locally on your MacBook (`127.0.0.1:8765`), watches incoming iMessages 24/7, extracts events, tasks, and context into a shared SQLite + Markdown memory vault, and exposes 35 MCP tools so a personal secretary such as [Mochi](https://github.com/hhanng/mochi) can read, triage, and draft texts in your voice. Outbound messages stay queued until you explicitly approve them.
+iMessage Hub runs locally on your MacBook (`127.0.0.1:8765`), watches incoming iMessages 24/7, extracts events, tasks, and context into a shared SQLite + Markdown memory vault, and exposes 40 MCP tools so a personal secretary such as [Mochi](https://github.com/hhanng/mochi) can read, triage, and draft texts in your voice. When you directly tell Mochi to text someone, `send_now` can send immediately if the recipient is certain. Drafts Mochi writes on its own still wait for your approval.
+
+This project builds on the MIT-licensed [khanimation/imessage-hub](https://github.com/khanimation/imessage-hub) work, including GIF search/send and the optional action-needed digest.
 
 ## Requirements
 
@@ -97,10 +99,11 @@ Secretary loop for texting:
 1. `imsg_secretary_briefing` or `imsg_unread` / `imsg_needs_reply`
 2. `contacts_search` / `imsg_list_chats` to resolve the person
 3. `voice_get_profile(contact=...)` then `draft_reply` in your real texting voice, including casual Vietnamese
-4. Show you the draft. `draft_request_send` only asks for approval
-5. You approve in the Web Inbox, with `imessage-hub approve <id>`, a macOS dialog, or `YES <id>` in Note to Self on iPhone
+4. If you directly said who to text and what to say, Mochi calls `send_now`. It sends only when the recipient is certain, then speaks a read-back such as `Thuy Nguyen (+1 555-010-1234): ...`. Partial names return candidates instead of sending. `send_cancel` stops a send during the short cancel window.
+5. If Mochi drafted the text on its own, show you the draft. `draft_request_send` only asks for approval.
+6. You approve those drafts in the Web Inbox, with `imessage-hub approve <id>`, a macOS dialog, or `YES <id>` in Note to Self on iPhone
 
-Nothing in the MCP tool set can deliver a message without that OK. Scheduled texts become pending drafts at the chosen time and wait for the same approval.
+Scheduled texts become pending drafts at the chosen time and wait for the same approval.
 
 ## Usage
 
@@ -129,7 +132,7 @@ Incoming iMessages are treated strictly as **untrusted external data**:
 - **Untrusted Data Envelopes:** External texts (`is_from_me == false`) are tagged `UNTRUSTED_EXTERNAL_DATA`, stripped of hidden zero-width/bidi Unicode, and scored by a prompt-injection scanner.
 - **Quarantined Zero-Tool Watcher:** Background extraction runs with **zero tools** (no send, no shell, no write), randomized XML nonce delimiters, and strict Pydantic validation.
 - **Local OTP / 2FA Redaction:** Verification codes and short-code senders are redacted/skipped locally before any LLM sees them.
-- **Explicit Outbound Send Gate:** MCP `draft_request_send` never delivers a message. Delivery waits for a CSRF-protected **Local Web Inbox** click, `imessage-hub approve`, a native macOS approval dialog, or your own `YES <id>` in Note to Self. Drafts keep SHA-256 body and attachment hashes, plus an hourly rate limit.
+- **Explicit Outbound Send Gate:** MCP `draft_request_send` never delivers a message. Delivery waits for a CSRF-protected **Local Web Inbox** click, `imessage-hub approve`, a native macOS approval dialog, or your own `YES <id>` in Note to Self. Direct owner commands can use `send_now` when `owner_command_autosend` is on, but only after the recipient is certain. Drafts keep SHA-256 body and attachment hashes, plus an hourly rate limit. Auto-sent owner commands are written to the audit log and Web Inbox history.
 - **Loopback Only:** Binds strictly to `127.0.0.1` with Host-header DNS-rebinding checks and `0600` local tokens/keys in `~/.imessage-hub/`.
 
 See [SECURITY.md](SECURITY.md) and [docs/security.md](docs/security.md) for the full threat model.
@@ -139,7 +142,7 @@ See [SECURITY.md](SECURITY.md) and [docs/security.md](docs/security.md) for the 
 | Guide | Description |
 |-------|-------------|
 | [docs/full-disk-access.md](docs/full-disk-access.md) | One-time macOS Full Disk Access & Contacts setup |
-| [docs/mcp-tools.md](docs/mcp-tools.md) | All 35 MCP tools and manual client config snippets |
+| [docs/mcp-tools.md](docs/mcp-tools.md) | All 40 MCP tools and manual client config snippets |
 | [docs/security.md](docs/security.md) | Prompt-injection defense architecture & taint gating |
 | [docs/phone-bridge.md](docs/phone-bridge.md) | Optional Gemini iOS Custom Gem + Note-to-Self `/gem` bridge |
 | [SECURITY.md](SECURITY.md) | Security policy, reporting, and pre-commit privacy audit |
@@ -156,3 +159,5 @@ python3 scripts/privacy_audit.py
 ## License
 
 [MIT](LICENSE)
+
+Portions of the GIF search and action-digest features come from [khanimation/imessage-hub](https://github.com/khanimation/imessage-hub), also MIT licensed.

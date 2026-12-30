@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from imessage_hub.config import HubConfig, ensure_runtime_dirs, read_outbox_secret
-from imessage_hub.contacts import ContactsResolver, normalize_handle
+from imessage_hub.contacts import ContactsResolver, fold_name, normalize_handle
 from imessage_hub.db import HubDB, utc_now_iso
+from imessage_hub.gif_search import download_gif, search_gifs as _search_gifs
 from imessage_hub.imessage_client import IMessageClient
 from imessage_hub.integrations import build_google_calendar_url, sync_staged_item
+from imessage_hub.recipient import read_back, resolve_certain_recipient
 from imessage_hub.secretary import looks_like_needs_reply, summarize_messages, urgency_for_text
 from imessage_hub.security import (
     build_quarantined_envelope,
@@ -1078,6 +1081,349 @@ class HubService:
             self.db.update_followup(int(item["id"]), notified_at=now)
             notified += 1
         return {"ok": True, "notified": notified}
+
+    def _autosend_denied(self, name: str, handle: str) -> bool:
+        if self.db.is_contact_auto_send_denied(handle):
+            return True
+        needles = {fold_name(name), fold_name(handle), normalize_handle(handle)}
+        for item in self.cfg.security.owner_command_denylist:
+            folded = fold_name(str(item))
+            if folded and (folded in needles or normalize_handle(str(item)) == normalize_handle(handle)):
+                return True
+        return False
+
+    def resolve_owner_send_target(self, recipient: str) -> dict[str, Any]:
+        try:
+            chats = self.imessage.list_chats(limit=300)
+        except PermissionError as exc:
+            return self._permission_failure(exc)
+        saved = []
+        try:
+            saved = self.contacts.list_saved_contacts()
+        except Exception:
+            saved = []
+        # Policies can supply a display name even when AddressBook is unavailable.
+        for policy in self.db.list_contact_policies():
+            name = (policy.get("display_name") or "").strip()
+            handle = str(policy.get("handle") or "").strip()
+            if name and handle and not any(fold_name(str(c.get("name") or "")) == fold_name(name) for c in saved):
+                saved.append({"name": name, "handles": [handle]})
+        return resolve_certain_recipient(recipient, chats=chats, saved_contacts=saved)
+
+    def send_now(
+        self,
+        *,
+        recipient: str,
+        body: str = "",
+        attachment_path: str | None = None,
+        owner_commanded: bool = True,
+        cancel_window_seconds: int | None = None,
+    ) -> dict[str, Any]:
+        """Send immediately only for a direct owner command with a certain recipient."""
+        if not owner_commanded:
+            return {
+                "ok": False,
+                "sent": False,
+                "error": "send_now is only for a direct owner command. Queue a draft for approval instead.",
+            }
+        if not self.cfg.security.owner_command_autosend:
+            return {
+                "ok": False,
+                "sent": False,
+                "autosend_disabled": True,
+                "error": "Owner-command auto-send is disabled. Use draft_create and wait for approval.",
+            }
+        body_clean = (body or "").strip()
+        if not body_clean and not (attachment_path or "").strip():
+            raise ValueError("send_now needs a body or an attachment_path.")
+
+        resolved = self.resolve_owner_send_target(recipient)
+        if resolved.get("ok") is False:
+            return resolved
+        if not resolved.get("certain"):
+            return {
+                "ok": False,
+                "sent": False,
+                "needs_confirmation": True,
+                "reason": resolved.get("reason"),
+                "candidates": resolved.get("candidates") or [],
+                "message": "Recipient is not certain. Ask the owner to pick one of the candidates.",
+            }
+
+        name = str(resolved["name"])
+        handle = str(resolved["handle"])
+        if self._autosend_denied(name, handle):
+            return {
+                "ok": False,
+                "sent": False,
+                "denied": True,
+                "candidates": [{"name": name, "handle": handle, "display_handle": handle}],
+                "message": f"{name} is on the auto-send denylist. Queue a draft for approval instead.",
+            }
+
+        draft = self.create_draft(
+            recipient_handle=handle,
+            recipient_name=name,
+            chat_id=resolved.get("chat_id"),
+            body=body_clean,
+            service=resolved.get("service") if resolved.get("service") in {"imessage", "sms"} else "auto",
+            attachment_path=attachment_path,
+            reason="Direct owner command",
+            source="owner_command",
+        )
+        spoken = read_back(name, handle, body_clean)
+        window = (
+            self.cfg.security.owner_command_cancel_window_seconds
+            if cancel_window_seconds is None
+            else int(cancel_window_seconds)
+        )
+        window = max(0, window)
+        self.db.set_state(f"autosend_cancel_{draft['id']}", "0")
+        self.db.log_audit(
+            "owner_command_queued",
+            f"Owner command queued draft #{draft['id']} to {spoken}",
+            actor="owner_command",
+            details={"draft_id": draft["id"], "handle": handle, "cancel_window_seconds": window},
+        )
+        deadline = time.monotonic() + window
+        while time.monotonic() < deadline:
+            if self.db.get_state(f"autosend_cancel_{draft['id']}") == "1":
+                self.reject_draft(int(draft["id"]), actor="owner_command_cancel")
+                return {
+                    "ok": True,
+                    "sent": False,
+                    "cancelled": True,
+                    "draft_id": draft["id"],
+                    "read_back": spoken,
+                    "message": f"Cancelled. Did not send to {spoken}.",
+                }
+            time.sleep(0.1)
+
+        fresh = self.db.get_draft(int(draft["id"]))
+        if not fresh or fresh["status"] != "pending":
+            return {
+                "ok": False,
+                "sent": False,
+                "draft_id": draft["id"],
+                "read_back": spoken,
+                "message": "Send was cancelled or is no longer pending.",
+            }
+        delivered = self._deliver_approved_draft(
+            fresh,
+            approval_method="owner_command_autosend",
+            actor="owner_command",
+        )
+        self.db.log_audit(
+            "owner_command_autosent",
+            f"Auto-sent owner command to {spoken}",
+            actor="owner_command",
+            details={"draft_id": draft["id"], "handle": handle},
+        )
+        return {
+            "ok": True,
+            "sent": True,
+            "draft_id": draft["id"],
+            "recipient_name": name,
+            "recipient_handle": handle,
+            "read_back": spoken,
+            "cancel_window_seconds": window,
+            **delivered,
+        }
+
+    def cancel_owner_send(self, draft_id: int) -> dict[str, Any]:
+        draft = self.db.get_draft(draft_id)
+        if not draft:
+            raise KeyError(f"Draft #{draft_id} not found")
+        if draft.get("source") != "owner_command" or draft.get("status") != "pending":
+            return {
+                "ok": False,
+                "cancelled": False,
+                "error": f"Draft #{draft_id} is not a pending owner-command send.",
+            }
+        self.db.set_state(f"autosend_cancel_{draft_id}", "1")
+        self.db.log_audit(
+            "owner_command_cancel_requested",
+            f"Cancel requested for owner-command draft #{draft_id}",
+            actor="owner_command",
+        )
+        return {"ok": True, "cancelled": True, "draft_id": draft_id}
+
+    def search_gifs(self, query: str, *, limit: int = 6) -> dict[str, Any]:
+        return _search_gifs(query, limit=limit)
+
+    def send_gif(
+        self,
+        *,
+        contact: str = "",
+        query: str = "",
+        gif_url: str = "",
+        fallback_url: str = "",
+        caption: str = "",
+        owner_commanded: bool = False,
+    ) -> dict[str, Any]:
+        chosen_url = gif_url.strip()
+        chosen_fallback = fallback_url.strip()
+        chosen_title = query.strip() or "gif"
+        provider = "direct_url"
+        if not chosen_url:
+            if not query.strip():
+                raise ValueError("Provide either `query` (GIF description) or `gif_url`.")
+            search_res = self.search_gifs(query, limit=6)
+            if not search_res.get("ok") or not search_res.get("results"):
+                return {"ok": False, "sent": False, "error": search_res.get("error") or f"No GIFs found for '{query}'"}
+            first = search_res["results"][0]
+            chosen_url = str(first.get("url") or "")
+            chosen_fallback = str(first.get("preview_url") or "")
+            chosen_title = str(first.get("title") or query)
+            provider = str(first.get("provider") or "tenor_public")
+
+        downloaded = download_gif(
+            chosen_url,
+            self.cfg.paths.data_dir / "cache" / "gifs",
+            fallback_url=chosen_fallback,
+            slug_hint=chosen_title,
+        )
+        gif_info = {
+            "title": chosen_title,
+            "provider": provider,
+            "source_url": downloaded["source_url"],
+            "local_path": downloaded["path"],
+            "bytes": downloaded["bytes"],
+        }
+        if owner_commanded:
+            sent = self.send_now(
+                recipient=contact,
+                body=caption,
+                attachment_path=downloaded["path"],
+                owner_commanded=True,
+            )
+            return {"gif": gif_info, **sent}
+
+        resolved = self.resolve_owner_send_target(contact)
+        if not resolved.get("certain"):
+            return {
+                "ok": False,
+                "sent": False,
+                "needs_confirmation": True,
+                "gif": gif_info,
+                "candidates": resolved.get("candidates") or [],
+            }
+        draft = self.create_draft(
+            recipient_handle=str(resolved["handle"]),
+            recipient_name=str(resolved["name"]),
+            chat_id=resolved.get("chat_id"),
+            body=caption.strip(),
+            attachment_path=downloaded["path"],
+            reason=f"GIF draft ({chosen_title})",
+            source="agent_interactive",
+        )
+        return {
+            "ok": True,
+            "sent": False,
+            "approval_required": True,
+            "gif": gif_info,
+            "draft": draft,
+            "message": "GIF draft queued. It will not send until the owner approves it.",
+        }
+
+    def get_action_summary(
+        self,
+        *,
+        hours: int = 24,
+        only_unnotified: bool = False,
+        mark_handled_ids: list[int] | None = None,
+    ) -> dict[str, Any]:
+        if mark_handled_ids:
+            for tid in mark_handled_ids:
+                self.db.update_triage_status(int(tid), "handled")
+            self.db.mark_triage_digest_notified([int(tid) for tid in mark_handled_ids])
+
+        window_hours = max(1, min(int(hours), 168))
+        since_iso = (datetime.now(timezone.utc) - timedelta(hours=window_hours)).isoformat()
+        events = self.db.list_actionable_triage_events(
+            since_iso=since_iso,
+            only_unnotified=only_unnotified,
+            limit=30,
+        )
+        staged = self.db.list_staged_items(status="proposed", limit=20)
+        pending_drafts = self.db.list_drafts(status="pending", limit=20)
+        rank = {"urgent": 0, "high": 1, "normal": 2, "low": 3}
+        events.sort(key=lambda e: (rank.get(str(e.get("urgency") or "normal"), 2), -int(e.get("message_rowid") or 0)))
+        items = []
+        for ev in events:
+            items.append(
+                {
+                    "triage_id": ev["id"],
+                    "message_rowid": ev["message_rowid"],
+                    "chat_id": ev.get("chat_id"),
+                    "sender_name": ev.get("sender_name") or ev.get("sender_handle"),
+                    "sender_handle": ev.get("sender_handle"),
+                    "urgency": ev.get("urgency") or "normal",
+                    "needs_reply": bool(ev.get("needs_reply")),
+                    "summary": ev.get("summary") or ev.get("sanitized_preview", "")[:160],
+                    "received_at": ev.get("received_at"),
+                    "digest_notified": bool(ev.get("digest_notified")),
+                    "injection_warning": int(ev.get("injection_score") or 0) >= 35,
+                }
+            )
+        return {
+            "window_hours": window_hours,
+            "action_needed_count": len(items),
+            "action_items": items,
+            "proposed_staged_count": len(staged),
+            "pending_drafts_count": len(pending_drafts),
+        }
+
+    def run_action_digest(self, *, hours: int = 24, force: bool = False) -> dict[str, Any]:
+        if not force and not self.cfg.watcher.action_digest_enabled:
+            return {"ok": True, "skipped": True, "reason": "disabled"}
+        if not force:
+            now_hour = datetime.now().hour
+            q_start = int(self.cfg.watcher.action_digest_quiet_start_hour)
+            q_end = int(self.cfg.watcher.action_digest_quiet_end_hour)
+            in_quiet = (now_hour >= q_start or now_hour < q_end) if q_start > q_end else (q_start <= now_hour < q_end)
+            if in_quiet:
+                return {"ok": True, "skipped": True, "reason": "quiet_hours", "hour": now_hour}
+
+        summary = self.get_action_summary(hours=hours, only_unnotified=True)
+        items = summary["action_items"]
+        if not items:
+            return {"ok": True, "notified": False, "count": 0, "reason": "no_new_action_items"}
+
+        lines = [f"{len(items)} message{'s' if len(items) != 1 else ''} need action:"]
+        for idx, item in enumerate(items[:8], start=1):
+            urg = str(item["urgency"]).upper()
+            tag = f" ({urg})" if urg in {"HIGH", "URGENT"} else ""
+            lines.append(f"{idx}. {item['sender_name']}{tag} — {item['summary']}")
+        if len(items) > 8:
+            lines.append(f"...and {len(items) - 8} more.")
+        digest_text = "\n".join(lines)
+
+        sent_self_chat = False
+        if self.cfg.watcher.action_digest_send_to_self_chat and self.cfg.security.owner_handles:
+            self.send_owner_receipt(digest_text)
+            sent_self_chat = True
+        if self.cfg.watcher.desktop_notifications:
+            send_desktop_notification(
+                "iMessage Hub — Action Needed",
+                f"{len(items)} message{'s' if len(items) != 1 else ''} need action",
+                items[0]["sender_name"] + ": " + str(items[0]["summary"])[:110],
+            )
+        triage_ids = [int(i["triage_id"]) for i in items]
+        self.db.mark_triage_digest_notified(triage_ids)
+        self.db.log_audit(
+            "action_digest_sent",
+            f"Delivered action-needed digest for {len(items)} message(s) (self_chat={sent_self_chat})",
+            actor="watcher",
+            details={"triage_ids": triage_ids, "sent_self_chat": sent_self_chat},
+        )
+        return {
+            "ok": True,
+            "notified": True,
+            "count": len(items),
+            "sent_self_chat": sent_self_chat,
+            "digest_text": digest_text,
+        }
 
     # ------------------------------------------------------------------
     # Authenticated Phone Channels (Gemini iOS Signed Outbox + Self-Chat)
