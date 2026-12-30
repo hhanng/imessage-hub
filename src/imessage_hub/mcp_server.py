@@ -399,6 +399,7 @@ def execute_rpc_action(service: HubService, action: str, params: dict[str, Any])
             body=str(params.get("body") or ""),
             attachment_path=params.get("attachment_path"),
             owner_commanded=bool(params.get("owner_commanded", True)),
+            owner_token=str(params.get("owner_token") or ""),
             cancel_window_seconds=params.get("cancel_window_seconds"),
         )
 
@@ -419,6 +420,7 @@ def execute_rpc_action(service: HubService, action: str, params: dict[str, Any])
             fallback_url=str(params.get("fallback_url") or ""),
             caption=str(params.get("caption") or ""),
             owner_commanded=bool(params.get("owner_commanded", False)),
+            owner_token=str(params.get("owner_token") or ""),
         )
 
     if action == "imsg_action_summary":
@@ -895,6 +897,7 @@ def build_mcp_server(
         body: str = "",
         attachment_path: str | None = None,
         owner_commanded: bool = True,
+        owner_token: str = "",
         cancel_window_seconds: int | None = None,
     ) -> str:
         return _to_json(
@@ -905,6 +908,7 @@ def build_mcp_server(
                     "body": body,
                     "attachment_path": attachment_path,
                     "owner_commanded": owner_commanded,
+                    "owner_token": owner_token,
                     "cancel_window_seconds": cancel_window_seconds,
                 },
             )
@@ -926,6 +930,7 @@ def build_mcp_server(
         fallback_url: str = "",
         caption: str = "",
         owner_commanded: bool = False,
+        owner_token: str = "",
     ) -> str:
         return _to_json(
             dispatcher.call(
@@ -937,6 +942,7 @@ def build_mcp_server(
                     "fallback_url": fallback_url,
                     "caption": caption,
                     "owner_commanded": owner_commanded,
+                    "owner_token": owner_token,
                 },
             )
         )

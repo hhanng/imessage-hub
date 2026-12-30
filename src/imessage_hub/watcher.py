@@ -32,7 +32,7 @@ from imessage_hub.vault import sync_markdown_vault
 logger = logging.getLogger("imessage_hub.watcher")
 
 _SELF_CONFIRM_RE = re.compile(
-    r"^(?P<verb>yes|approve|send|ok|gui|gửi|dong[\s-]?y|đồng[\s-]?ý|"
+    r"^(?P<verb>yes|approve|send|gui|gửi|dong[\s-]?y|đồng[\s-]?ý|"
     r"no|cancel|reject|khong|không|huy|hủy)\s+#?(?P<id>\d+)\s*$",
     re.IGNORECASE,
 )
@@ -40,7 +40,6 @@ _SELF_CONFIRM_YES = {
     "yes",
     "approve",
     "send",
-    "ok",
     "gui",
     "gửi",
     "dong y",
@@ -80,8 +79,10 @@ class IMessageWatcher:
             return None
         if not bool(msg.get("is_from_me", False)):
             return None
-        chat_identifier = str(msg.get("chat_identifier") or msg.get("sender_handle") or "")
-        if not self._is_owner_self_chat(chat_identifier):
+        chat_identifier = str(msg.get("chat_identifier") or "")
+        if not chat_identifier or not self._is_owner_self_chat(chat_identifier):
+            return None
+        if ";+;" in str(msg.get("chat_guid") or "") or bool(msg.get("is_group")):
             return None
 
         text = str(msg.get("text") or "").strip()

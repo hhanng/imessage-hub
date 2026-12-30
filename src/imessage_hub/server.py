@@ -109,6 +109,8 @@ def create_app(cfg: HubConfig | None = None, *, enable_watcher: bool = True) -> 
         f"localhost:{resolved_cfg.server.port}",
         "127.0.0.1",
         "localhost",
+        "[::1]",
+        f"[::1]:{resolved_cfg.server.port}",
         "testserver",  # FastAPI TestClient
     }
     allowed_origins = {
@@ -121,8 +123,11 @@ def create_app(cfg: HubConfig | None = None, *, enable_watcher: bool = True) -> 
     async def security_boundary_middleware(request: Request, call_next):
         # 1. Block DNS rebinding via Host header check
         host = (request.headers.get("host") or "").lower()
-        if host and host not in allowed_hosts:
+        if host not in allowed_hosts:
             return JSONResponse({"error": "Forbidden host"}, status_code=403)
+        client_host = (request.client.host if request.client else "") or ""
+        if client_host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
+            return JSONResponse({"error": "Loopback clients only"}, status_code=403)
 
         path = request.url.path
 
@@ -159,9 +164,6 @@ def create_app(cfg: HubConfig | None = None, *, enable_watcher: bool = True) -> 
             "service": "imessage-hub",
             "version": "0.3.0",
             "chat_db_readable": bool(status.get("permissions", {}).get("chat_db_readable")),
-            "watcher": status.get("watcher"),
-            "issues": status.get("issues") or [],
-            "counts": status.get("counts") or {},
         }
 
     @app.post("/api/rpc")

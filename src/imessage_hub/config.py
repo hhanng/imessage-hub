@@ -42,6 +42,10 @@ class PathsConfig(BaseModel):
         return self.data_dir / "token"
 
     @property
+    def owner_command_token_path(self) -> Path:
+        return self.data_dir / "owner_command_token"
+
+    @property
     def outbox_secret_path(self) -> Path:
         return self.data_dir / "outbox_secret"
 
@@ -303,6 +307,17 @@ def ensure_runtime_dirs(cfg: HubConfig) -> str:
         os.chmod(token_path, 0o600)
         token = token_path.read_text(encoding="utf-8").strip()
 
+    owner_token_path = cfg.paths.owner_command_token_path
+    if not owner_token_path.exists():
+        owner_token = secrets.token_urlsafe(32)
+        fd = os.open(owner_token_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, (owner_token + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+    else:
+        os.chmod(owner_token_path, 0o600)
+
     # Generate or load per-install HMAC secret for Google Drive Outbox verification (never in Google Drive)
     outbox_secret_path = cfg.paths.outbox_secret_path
     if not outbox_secret_path.exists():
@@ -329,6 +344,13 @@ def read_bearer_token(cfg: HubConfig) -> str:
     if not cfg.paths.token_path.exists():
         return ensure_runtime_dirs(cfg)
     return cfg.paths.token_path.read_text(encoding="utf-8").strip()
+
+
+def read_owner_command_token(cfg: HubConfig) -> str:
+    """Read the local owner-command token required by send_now. Never log this value."""
+    if not cfg.paths.owner_command_token_path.exists():
+        ensure_runtime_dirs(cfg)
+    return cfg.paths.owner_command_token_path.read_text(encoding="utf-8").strip()
 
 
 def read_outbox_secret(cfg: HubConfig) -> str:

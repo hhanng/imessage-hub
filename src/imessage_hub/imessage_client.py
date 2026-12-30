@@ -71,7 +71,7 @@ def decode_attributed_body(blob: bytes | memoryview | None) -> str:
         raw = data[pos : end if end != -1 else pos + 2048]
         return raw.decode("utf-8", errors="ignore").strip("\x00\x01\x02\x03\x04\x05\x06\x07\x08\x0b\x0c\x0e\x0f")
 
-    if length <= 0 or pos + length > len(data):
+    if length <= 0 or length > 100_000 or pos + length > len(data):
         return ""
     return data[pos : pos + length].decode("utf-8", errors="replace").strip()
 

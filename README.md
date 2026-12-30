@@ -99,7 +99,7 @@ Secretary loop for texting:
 1. `imsg_secretary_briefing` or `imsg_unread` / `imsg_needs_reply`
 2. `contacts_search` / `imsg_list_chats` to resolve the person
 3. `voice_get_profile(contact=...)` then `draft_reply` in your real texting voice, including casual Vietnamese
-4. If you directly said who to text and what to say, Mochi calls `send_now`. It sends only when the recipient is certain, then speaks a read-back such as `Thuy Nguyen (+1 555-010-1234): ...`. Partial names return candidates instead of sending. `send_cancel` stops a send during the short cancel window.
+4. If you directly said who to text and what to say, Mochi calls `send_now` with the local owner token from `~/.imessage-hub/owner_command_token`. It sends only when the recipient is certain, then speaks a read-back such as `Thuy Nguyen (+1 555-010-1234): ...`. Partial names return candidates instead of sending. `send_cancel` stops a send during the short cancel window. Incoming texts cannot supply that token.
 5. If Mochi drafted the text on its own, show you the draft. `draft_request_send` only asks for approval.
 6. You approve those drafts in the Web Inbox, with `imessage-hub approve <id>`, a macOS dialog, or `YES <id>` in Note to Self on iPhone
 

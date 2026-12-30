@@ -76,7 +76,7 @@ Works out of the box with **Cursor**, **Codex**, **Claude Code**, **Antigravity*
 - `draft_list` — List pending, sent, rejected, or failed drafts.
 - `draft_update_or_discard` — Edit a pending draft's body and/or `attachment_path` (pass `attachment_path=""` to remove an attachment), or discard it.
 - `draft_request_send` — Ask the owner to approve a pending draft. This never sends by itself.
-- `send_now` — Direct owner-command send. Requires a certain recipient; otherwise returns candidates. Supports a cancel window.
+- `send_now` — Direct owner-command send. Requires a certain recipient, `owner_commanded=True`, and the local `owner_token` from `~/.imessage-hub/owner_command_token`. Otherwise returns candidates or refuses. Supports a cancel window.
 - `send_cancel` — Cancel a pending owner-command send during the cancel window.
 - `gif_search` — Search animated GIFs (Tenor with no key, or KLIPY/GIPHY if configured).
 - `gif_send` — Download a verified GIF and queue a draft. `owner_commanded=True` uses the same certainty rules as `send_now`.

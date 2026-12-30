@@ -216,6 +216,7 @@ _BLOCKED_ATTACHMENT_FILENAMES: set[str] = {
     "token",
     "token.json",
     "outbox_secret",
+    "owner_command_token",
     "hub.db",
     "chat.db",
     "passwd",
