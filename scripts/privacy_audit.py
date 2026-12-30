@@ -20,13 +20,14 @@ CHECKS: list[tuple[str, re.Pattern[str]]] = [
     ("openai_api_key", re.compile(r"sk-(?:proj-)?[0-9A-Za-z]{20,}")),
     ("private_key_header", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
     ("non_synthetic_phone", re.compile(r"\+1(?!555\d{7}\b)\d{10}\b")),
+    ("non_555_international_phone", re.compile(r"\+(?!1\s*555)[2-9]\d[\d\s().-]{7,}\d")),
     (
         "non_synthetic_email",
         re.compile(r"[A-Za-z0-9._%+-]+@(?!example\.com\b|evil\.com\b|evil\.example\b)[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
     ),
 ]
 
-FORBIDDEN_FILENAMES = {".env", "token", "outbox_secret", ".DS_Store"}
+FORBIDDEN_FILENAMES = {".env", "token", "outbox_secret", "approval_secret", "owner_command_token", ".DS_Store"}
 FORBIDDEN_SUFFIXES = {".db", ".db-wal", ".db-shm", ".pem", ".key"}
 BINARY_MEDIA_SUFFIXES = {".mp4", ".gif", ".png", ".jpg", ".jpeg", ".webp", ".ico"}
 

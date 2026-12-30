@@ -125,6 +125,10 @@ imessage-hub configure-clients
 imessage-hub install-daemon
 ```
 
+## Your data stays local
+
+Messages, contacts, drafts, API keys, approval secrets, tokens, logs, and `hub.db` stay in `~/.imessage-hub/` or macOS databases on your Mac. They are not part of this repository. `.gitignore` excludes `.env`, databases, logs, tokens, approval secrets, and local vault/outbox payloads. Tests use fictional names, `555` phone numbers, and `example.com` addresses.
+
 ## Security
 
 Incoming iMessages are treated strictly as **untrusted external data**:
