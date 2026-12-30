@@ -170,3 +170,25 @@ class ContactsResolver:
                 found.setdefault(name, []).append(raw)
         exact = {n: h for n, h in found.items() if fold_name(n) == want}
         return [{"name": n, "handles": h} for n, h in (exact or found).items()][:limit]
+
+    def list_saved_contacts(self) -> list[dict[str, object]]:
+        """All saved contacts with every raw handle, for strict auto-send matching."""
+        self.refresh()
+        grouped: dict[str, list[str]] = {}
+        for (name, _norm), raw in self._book.items():
+            grouped.setdefault(name, [])
+            if raw not in grouped[name]:
+                grouped[name].append(raw)
+        if self.db is not None:
+            for policy in self.db.list_contact_policies():
+                name = (policy.get("display_name") or "").strip()
+                handle = str(policy.get("handle") or "").strip()
+                alias = (policy.get("alias") or "").strip()
+                if name and handle:
+                    grouped.setdefault(name, [])
+                    if handle not in grouped[name]:
+                        grouped[name].append(handle)
+        return [
+            {"name": name, "handles": handles, "alias": ""}
+            for name, handles in grouped.items()
+        ]

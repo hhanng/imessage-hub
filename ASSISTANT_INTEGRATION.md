@@ -67,7 +67,7 @@ def call_imessage_hub(action: str, params: dict | None = None) -> dict:
 
 ---
 
-## 3. Available Tools (35 Total)
+## 3. Available Tools (40 Total)
 
 ### Voice Twin (Personal Style Cloning)
 - `voice_get_profile(contact=None)` — Returns Han Han's texting fingerprint (`voice_guide`) + up to 20 recent sent messages to that specific `contact` (`contact_specific_sent_examples`) so pronouns, Vietnamese/English/Vietglish mix, slang, capitalization, punctuation, and burst texting match the exact relationship.
@@ -93,6 +93,10 @@ def call_imessage_hub(action: str, params: dict | None = None) -> dict:
 - `draft_list(status="pending", limit=40)` — List queued/sent/rejected drafts.
 - `draft_update_or_discard(draft_id, body=None, attachment_path=None, discard=False)` — Edit or discard a pending draft.
 - `draft_request_send(draft_id)` — Ask the owner to approve. Never sends by itself.
+- `send_now(recipient, body, ...)` — Direct owner-command send when the recipient is certain. Otherwise returns candidates.
+- `send_cancel(draft_id)` — Cancel a pending owner-command send during the cancel window.
+- `gif_search` / `gif_send` — Search GIFs; `gif_send` queues a draft unless `owner_commanded=True`.
+- `imsg_action_summary` — Messages that need a reply or action.
 - `schedule_message(recipient, send_at, body="", attachment_path=None, reason="")` — Queue a later text; at `send_at` it becomes a pending draft.
 - `schedule_list` / `schedule_cancel`
 - `followup_create` / `followup_list` / `followup_update` — Owner reminders; never texts the other person.

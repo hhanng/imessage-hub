@@ -1,6 +1,6 @@
 # MCP Tools & Client Setup
 
-`imessage-hub` exposes 35 tools over both **Stdio** (`imessage-hub mcp`) and **Streamable HTTP** (`http://127.0.0.1:8765/mcp`, Bearer-authenticated).
+`imessage-hub` exposes 40 tools over both **Stdio** (`imessage-hub mcp`) and **Streamable HTTP** (`http://127.0.0.1:8765/mcp`, Bearer-authenticated).
 
 ## Auto-Configure Clients
 
@@ -43,7 +43,7 @@ npx skills add khanimation/imessage-hub
 ```
 Works out of the box with **Cursor**, **Codex**, **Claude Code**, **Antigravity**, and **Gemini CLI**.
 
-## Tool Reference (35 Tools)
+## Tool Reference (40 Tools)
 
 ### Reading & Triage
 - `imsg_status` — Daemon health, Full Disk Access readiness, watcher state, taint status, queue counts, and human-readable permission issues.
@@ -76,6 +76,11 @@ Works out of the box with **Cursor**, **Codex**, **Claude Code**, **Antigravity*
 - `draft_list` — List pending, sent, rejected, or failed drafts.
 - `draft_update_or_discard` — Edit a pending draft's body and/or `attachment_path` (pass `attachment_path=""` to remove an attachment), or discard it.
 - `draft_request_send` — Ask the owner to approve a pending draft. This never sends by itself.
+- `send_now` — Direct owner-command send. Requires a certain recipient; otherwise returns candidates. Supports a cancel window.
+- `send_cancel` — Cancel a pending owner-command send during the cancel window.
+- `gif_search` — Search animated GIFs (Tenor with no key, or KLIPY/GIPHY if configured).
+- `gif_send` — Download a verified GIF and queue a draft. `owner_commanded=True` uses the same certainty rules as `send_now`.
+- `imsg_action_summary` — List messages that need a reply or action.
 
 ### Schedule & Follow-ups
 - `schedule_message` — Save a text for later. At `send_at` the hub creates a pending draft and asks for approval. Never auto-sends.
@@ -97,3 +102,5 @@ Works out of the box with **Cursor**, **Codex**, **Claude Code**, **Antigravity*
 ## Approval rule
 
 `draft_request_send` never delivers a message. The owner must approve in the Web Inbox (`http://127.0.0.1:8765/`), run `imessage-hub approve <id>`, click the macOS dialog (`send_approval_mode = "mac_dialog"`), or text `YES <id>` in Note to Self.
+
+`send_now` is only for a direct owner command. It auto-sends only when the recipient is certain: an exact phone/email that already has chat history or is saved on the contact, an exact full contact name with one clear handle, or an exact group name. Partial names, nicknames, multiple matches, and never-seen unsaved handles return candidates and do not send.
