@@ -497,7 +497,9 @@ class VoiceTwinService:
             try:
                 resolved_handles = self.imessage.contacts.search(query)
                 if resolved_handles:
-                    query = resolved_handles[0].get("handle") or query
+                    handles = resolved_handles[0].get("handles") or []
+                    if handles:
+                        query = str(handles[0])
             except Exception:
                 pass
             try:

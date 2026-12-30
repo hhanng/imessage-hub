@@ -95,7 +95,7 @@ def test_attachment_only_and_caption_drafts_build_imsg_send_command(tmp_path: Pa
         patch("imessage_hub.imessage_client.shutil.which", return_value="/opt/homebrew/bin/imsg"),
         patch("imessage_hub.imessage_client.subprocess.run", return_value=fake_proc) as mock_run,
     ):
-        res = svc.request_send_via_mcp(draft_only["id"])
+        res = svc.approve_and_send_trusted(draft_only["id"], method="cli_approval", actor="user_cli")
         assert res["sent"] is True
         cmd = mock_run.call_args.args[0]
         assert "--file" in cmd
@@ -114,7 +114,7 @@ def test_attachment_only_and_caption_drafts_build_imsg_send_command(tmp_path: Pa
         patch("imessage_hub.imessage_client.shutil.which", return_value="/opt/homebrew/bin/imsg"),
         patch("imessage_hub.imessage_client.subprocess.run", return_value=fake_proc) as mock_run2,
     ):
-        res2 = svc.request_send_via_mcp(draft_both["id"])
+        res2 = svc.approve_and_send_trusted(draft_both["id"], method="cli_approval", actor="user_cli")
         assert res2["sent"] is True
         cmd2 = mock_run2.call_args.args[0]
         assert "--text" in cmd2

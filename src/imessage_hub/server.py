@@ -102,7 +102,7 @@ def create_app(cfg: HubConfig | None = None, *, enable_watcher: bool = True) -> 
             finally:
                 await watcher.stop()
 
-    app = FastAPI(title="iMessage Hub Local Daemon", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="iMessage Hub Local Daemon", version="0.3.0", lifespan=lifespan)
 
     allowed_hosts = {
         f"127.0.0.1:{resolved_cfg.server.port}",
@@ -153,7 +153,16 @@ def create_app(cfg: HubConfig | None = None, *, enable_watcher: bool = True) -> 
     # ------------------------------------------------------------------
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
-        return {"ok": True, "service": "imessage-hub", "version": "0.1.0"}
+        status = await asyncio.to_thread(service.get_status)
+        return {
+            "ok": True,
+            "service": "imessage-hub",
+            "version": "0.3.0",
+            "chat_db_readable": bool(status.get("permissions", {}).get("chat_db_readable")),
+            "watcher": status.get("watcher"),
+            "issues": status.get("issues") or [],
+            "counts": status.get("counts") or {},
+        }
 
     @app.post("/api/rpc")
     async def api_rpc(req: RpcRequest) -> dict[str, Any]:

@@ -81,6 +81,12 @@ def _render_launchagent_plist(cfg_data_dir: Path) -> str:
     <key>KeepAlive</key>
     <true/>
 
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+
+    <key>ProcessType</key>
+    <string>Background</string>
+
     <key>StandardOutPath</key>
     <string>{log_dir}/daemon.stdout.log</string>
 
@@ -478,10 +484,13 @@ def cmd_setup(_args: argparse.Namespace) -> int:
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
+    from imessage_hub.logging_setup import configure_logging
+
     cfg = load_config()
     if args.port:
         cfg.server.port = args.port
     ensure_runtime_dirs(cfg)
+    configure_logging(cfg)
     app = create_app(cfg, enable_watcher=not args.no_watcher)
     print(f"[imessage-hub] Web Approval Inbox: {cfg.server.base_url}/", file=sys.stderr)
     print(f"[imessage-hub] Streamable HTTP MCP: {cfg.server.mcp_url}", file=sys.stderr)
@@ -508,6 +517,8 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
     svc = HubService(cfg)
     status = svc.get_status()
     print(json.dumps(status, indent=2, default=str))
+    for issue in status.get("issues") or []:
+        print(f"Issue: {issue}", file=sys.stderr)
     return 0 if status["permissions"]["chat_db_readable"] else 2
 
 

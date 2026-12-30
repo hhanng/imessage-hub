@@ -59,11 +59,12 @@ class ExtractionResult(BaseModel):
 
 # Regex helpers for deterministic zero-LLM heuristic extraction
 _URGENT_RE = re.compile(
-    r"\b(urgent|asap|emergency|911|right now|call me|locked out|flight cancelled|delayed|hospital|stuck)\b",
+    r"\b(urgent|asap|emergency|911|right now|call me|locked out|flight cancelled|delayed|hospital|stuck|gấp|gap|khẩn|khan)\b",
     re.IGNORECASE,
 )
 _QUESTION_RE = re.compile(
-    r"\?|\b(can you|could you|are you|do you|will you|let me know|lmk|thoughts|what time|where are|confirm)\b",
+    r"\?|\b(can you|could you|are you|do you|will you|let me know|lmk|thoughts|what time|where are|confirm)\b"
+    r"|\b(không|khong|ko|được không|duoc khong|dc khong|rảnh không|ranh khong|đi không|di khong|nhớ|alo)\b",
     re.IGNORECASE,
 )
 _EVENT_TIME_RE = re.compile(

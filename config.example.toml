@@ -18,11 +18,11 @@ host = "127.0.0.1"
 port = 8765
 
 [security]
-# Approval mode for interactive MCP send requests:
-#   "session_aware" -> Direct commands fast-send when clean; forces macOS popup if external texts were read
-#   "mac_dialog"    -> Always pops native macOS modal dialog clicked physically by you
-#   "web_only"      -> Queues draft for one-click approval in the local Web Inbox (http://127.0.0.1:8765)
-send_approval_mode = "session_aware"
+# Approval mode for interactive MCP send requests. MCP never sends by itself.
+#   "web_only"      -> Default. Queues the draft; you approve in the Web Inbox, CLI, or Note to Self
+#   "session_aware" -> Same as web_only (kept for older configs; no longer fast-sends)
+#   "mac_dialog"    -> Pops a native macOS modal dialog that you must click
+send_approval_mode = "web_only"
 # Duration (seconds) a session stays tainted after reading untrusted external iMessages
 taint_window_seconds = 600
 # Optional: your own phone number / Apple ID email for Note-to-Self commands (`YES <id>`, `/gem ...`) and receipts
