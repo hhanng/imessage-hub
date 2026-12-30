@@ -213,6 +213,7 @@ _BLOCKED_ATTACHMENT_FILENAMES: set[str] = {
     "known_hosts",
     "credentials",
     "credentials.json",
+    "api_keys.json",
     "token",
     "token.json",
     "outbox_secret",
