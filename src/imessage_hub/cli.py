@@ -6,6 +6,7 @@ import argparse
 import getpass
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,7 @@ import uvicorn
 
 from imessage_hub.config import (
     DEFAULT_MODELS_BY_BACKEND,
+    HubConfig,
     ensure_runtime_dirs,
     load_config,
     read_bearer_token,
@@ -517,6 +519,36 @@ def cmd_drafts(args: argparse.Namespace) -> int:
     return 0
 
 
+def _approve_via_daemon(cfg: HubConfig, draft_id: int) -> dict[str, Any] | None:
+    """Let the daemon send: it has Full Disk Access, the app that runs this command may not.
+
+    Returns None only when the daemon is not running, so nothing can have been sent yet.
+    """
+    # Longer than the 60s that `imsg send` gets for an attachment.
+    with httpx.Client(base_url=cfg.server.base_url, trust_env=False, timeout=75) as client:
+        try:
+            page = client.get("/")
+        except httpx.ConnectError:
+            return None
+        csrf = re.search(r'name="csrf-token" content="([^"]+)"', page.text)
+        if not csrf:
+            raise RuntimeError("the Hub daemon did not return its approval page")
+        resp = client.post(
+            f"/ui/api/drafts/{draft_id}/approve",
+            params={"via": "cli"},
+            headers={"X-CSRF-Token": csrf.group(1)},
+        )
+    if resp.status_code == 504:
+        raise httpx.ReadTimeout("imsg timed out inside the daemon")
+    if resp.status_code != 200:
+        try:
+            detail = resp.json().get("detail") or resp.text
+        except ValueError:
+            detail = resp.text
+        raise RuntimeError(str(detail))
+    return resp.json()
+
+
 def cmd_approve(args: argparse.Namespace) -> int:
     cfg = load_config()
     svc = HubService(cfg)
@@ -534,7 +566,16 @@ def cmd_approve(args: argparse.Namespace) -> int:
         if ans != "send":
             print("Aborted.")
             return 1
-    res = svc.approve_and_send_trusted(args.draft_id, method="cli_approval", actor="user_cli")
+    try:
+        res = _approve_via_daemon(cfg, args.draft_id)
+        if res is None:
+            res = svc.approve_and_send_trusted(args.draft_id, method="cli_approval", actor="user_cli")
+    except (httpx.TimeoutException, subprocess.TimeoutExpired):
+        print("Messages took too long. Check Messages before sending again.", file=sys.stderr)
+        return 1
+    except (RuntimeError, httpx.HTTPError) as exc:
+        print(f"Send failed: {' '.join(str(exc).split())}", file=sys.stderr)
+        return 1
     print(json.dumps(res, indent=2, default=str))
     return 0
 

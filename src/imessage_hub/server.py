@@ -243,16 +243,21 @@ def create_app(cfg: HubConfig | None = None, *, enable_watcher: bool = True) -> 
         )
 
     @app.post("/ui/api/drafts/{draft_id}/approve")
-    async def ui_approve_draft(draft_id: int) -> dict[str, Any]:
+    async def ui_approve_draft(draft_id: int, via: Literal["web", "cli"] = "web") -> dict[str, Any]:
         try:
             return await asyncio.to_thread(
                 service.approve_and_send_trusted,
                 draft_id,
-                method="web_inbox_click",
-                actor="user_web_ui",
+                method="cli_approval" if via == "cli" else "web_inbox_click",
+                actor="user_cli" if via == "cli" else "user_web_ui",
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except subprocess.TimeoutExpired as exc:
+            # Not a plain failure: the message may have gone out.
+            raise HTTPException(
+                status_code=504, detail="Messages took too long. Check Messages before sending again."
+            ) from exc
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
