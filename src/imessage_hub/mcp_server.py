@@ -168,6 +168,12 @@ def execute_rpc_action(service: HubService, action: str, params: dict[str, Any])
             actor="mcp_user_instructed",
         )
 
+    if action == "contacts_search":
+        return {
+            "readable": service.contacts.addressbook_accessible,
+            "contacts": service.contacts.search(str(params.get("query", ""))),
+        }
+
     if action == "contact_profile":
         contact = str(params["contact"])
         if params.get("update"):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import time
+import unicodedata
 from pathlib import Path
 
 from imessage_hub.db import HubDB
@@ -25,6 +26,12 @@ def normalize_handle(handle: str) -> str:
     return digits or h.lower()
 
 
+def fold_name(name: str) -> str:
+    """Lowercase without accents, so "chu" finds "Chú"."""
+    decomposed = unicodedata.normalize("NFD", name.lower().replace("đ", "d"))
+    return " ".join("".join(ch for ch in decomposed if not unicodedata.combining(ch)).split())
+
+
 class ContactsResolver:
     """Resolves raw phone/email handles to display names via Apple Contacts + local policies."""
 
@@ -32,6 +39,7 @@ class ContactsResolver:
         self.db = db
         self.cache_ttl_seconds = cache_ttl_seconds
         self._cache: dict[str, str] = {}
+        self._book: dict[tuple[str, str], str] = {}
         self._last_loaded: float = 0.0
         self._addressbook_accessible: bool = False
 
@@ -58,6 +66,7 @@ class ContactsResolver:
             return
 
         mapping: dict[str, str] = {}
+        book: dict[tuple[str, str], str] = {}
         accessible = False
 
         for db_path in self._discover_addressbook_dbs():
@@ -78,6 +87,7 @@ class ContactsResolver:
                         norm = normalize_handle(str(row[4]))
                         if name and norm:
                             mapping.setdefault(norm, name)
+                            book.setdefault((name, norm), str(row[4]).strip())
 
                     # Email addresses
                     for row in conn.execute(
@@ -92,6 +102,7 @@ class ContactsResolver:
                         norm = normalize_handle(str(row[4]))
                         if name and norm:
                             mapping.setdefault(norm, name)
+                            book.setdefault((name, norm), str(row[4]).strip())
                 finally:
                     conn.close()
             except Exception:
@@ -106,6 +117,7 @@ class ContactsResolver:
                     mapping[norm] = preferred
 
         self._cache = mapping
+        self._book = book
         self._addressbook_accessible = accessible
         self._last_loaded = now
 
@@ -145,3 +157,16 @@ class ContactsResolver:
             return []
         self.refresh()
         return [(h, name) for h, name in self._cache.items() if q in name.lower()]
+
+    def search(self, query: str, limit: int = 10) -> list[dict[str, object]]:
+        """Contacts whose name has every word of the query, with handles as saved (country code kept)."""
+        want = fold_name(query)
+        if not want:
+            return []
+        self.refresh()
+        found: dict[str, list[str]] = {}
+        for (name, _norm), raw in self._book.items():
+            if set(want.split()) <= set(fold_name(name).split()):
+                found.setdefault(name, []).append(raw)
+        exact = {n: h for n, h in found.items() if fold_name(n) == want}
+        return [{"name": n, "handles": h} for n, h in (exact or found).items()][:limit]
