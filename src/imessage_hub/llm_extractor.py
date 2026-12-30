@@ -301,7 +301,7 @@ def _call_gemini(cfg: HubConfig, system_prompt: str, user_prompt: str) -> dict[s
         }
         resp = httpx.post(
             url,
-            params={"key": api_key},
+            headers={"x-goog-api-key": api_key},
             json=payload,
             timeout=cfg.extractor.timeout_seconds,
         )
@@ -309,7 +309,7 @@ def _call_gemini(cfg: HubConfig, system_prompt: str, user_prompt: str) -> dict[s
             payload["generationConfig"].pop("thinkingConfig", None)
             resp = httpx.post(
                 url,
-                params={"key": api_key},
+                headers={"x-goog-api-key": api_key},
                 json=payload,
                 timeout=cfg.extractor.timeout_seconds,
             )

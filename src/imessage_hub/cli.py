@@ -280,7 +280,7 @@ def _verify_gemini_key(api_key: str, model: str) -> tuple[bool, str]:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         r = httpx.post(
             url,
-            params={"key": api_key},
+            headers={"x-goog-api-key": api_key},
             json={
                 "contents": [{"role": "user", "parts": [{"text": "Reply with OK"}]}],
                 "generationConfig": {"maxOutputTokens": 8},
