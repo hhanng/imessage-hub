@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import hmac
 import re
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from imessage_hub.config import HubConfig, ensure_runtime_dirs, read_outbox_secret
+from imessage_hub.config import HubConfig, ensure_runtime_dirs, read_outbox_secret, read_owner_command_token
 from imessage_hub.contacts import ContactsResolver, fold_name, normalize_handle
 from imessage_hub.db import HubDB, utc_now_iso
 from imessage_hub.gif_search import download_gif, search_gifs as _search_gifs
@@ -906,7 +907,8 @@ class HubService:
         except ValueError as exc:
             raise ValueError(f"Could not parse time {when_iso!r}. Use ISO-8601.") from exc
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
+            # Naive times are the Mac's local clock, which is what the owner means.
+            dt = dt.replace(tzinfo=datetime.now().astimezone().tzinfo)
         return dt.astimezone(timezone.utc).replace(microsecond=0).isoformat()
 
     def schedule_message(
@@ -1117,6 +1119,7 @@ class HubService:
         body: str = "",
         attachment_path: str | None = None,
         owner_commanded: bool = True,
+        owner_token: str = "",
         cancel_window_seconds: int | None = None,
     ) -> dict[str, Any]:
         """Send immediately only for a direct owner command with a certain recipient."""
@@ -1125,6 +1128,23 @@ class HubService:
                 "ok": False,
                 "sent": False,
                 "error": "send_now is only for a direct owner command. Queue a draft for approval instead.",
+            }
+        expected = read_owner_command_token(self.cfg)
+        supplied = (owner_token or "").strip()
+        if not supplied or not hmac.compare_digest(supplied, expected):
+            self.db.log_audit(
+                "owner_command_token_rejected",
+                "send_now refused: missing or invalid owner command token",
+                actor="mcp_agent",
+                severity="warning",
+            )
+            return {
+                "ok": False,
+                "sent": False,
+                "error": (
+                    "send_now requires the local owner command token from "
+                    "~/.imessage-hub/owner_command_token. Incoming texts cannot supply it."
+                ),
             }
         if not self.cfg.security.owner_command_autosend:
             return {
@@ -1260,6 +1280,7 @@ class HubService:
         fallback_url: str = "",
         caption: str = "",
         owner_commanded: bool = False,
+        owner_token: str = "",
     ) -> dict[str, Any]:
         chosen_url = gif_url.strip()
         chosen_fallback = fallback_url.strip()
@@ -1296,6 +1317,7 @@ class HubService:
                 body=caption,
                 attachment_path=downloaded["path"],
                 owner_commanded=True,
+                owner_token=owner_token,
             )
             return {"gif": gif_info, **sent}
 

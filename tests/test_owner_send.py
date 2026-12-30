@@ -10,7 +10,14 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from imessage_hub.config import ExtractorConfig, HubConfig, PathsConfig, SecurityConfig, WatcherConfig
+from imessage_hub.config import (
+    ExtractorConfig,
+    HubConfig,
+    PathsConfig,
+    SecurityConfig,
+    WatcherConfig,
+    read_owner_command_token,
+)
 from imessage_hub.gif_search import download_gif
 from imessage_hub.recipient import resolve_certain_recipient
 from imessage_hub.services import HubService
@@ -77,6 +84,7 @@ def _hub(tmp_path: Path, **sec) -> HubService:
         extractor=ExtractorConfig(backend="heuristic"),
     )
     svc = HubService(cfg)
+    svc.owner_token = read_owner_command_token(cfg)
     svc.contacts.list_saved_contacts = lambda: [  # type: ignore[method-assign]
         {"name": "Thuy Nguyen", "handles": ["+15550101234", "thuy.nguyen@example.com"]},
         {"name": "Thuy Tran", "handles": ["+15550105678"]},
@@ -88,14 +96,14 @@ def _hub(tmp_path: Path, **sec) -> HubService:
 def test_partial_and_ambiguous_names_do_not_autosend(tmp_path: Path):
     svc = _hub(tmp_path)
     with patch.object(svc.imessage, "send_message_now") as mock_send:
-        partial = svc.send_now(recipient="Thuy", body="t toi tre 10 phut", cancel_window_seconds=0)
+        partial = svc.send_now(owner_token=svc.owner_token, recipient="Thuy", body="t toi tre 10 phut", cancel_window_seconds=0)
         assert partial["sent"] is False
         assert partial["needs_confirmation"] is True
         names = {c["name"] for c in partial["candidates"]}
         assert "Thuy Nguyen" in names and "Thuy Tran" in names
         mock_send.assert_not_called()
 
-        nick = svc.send_now(recipient="Nguyen", body="hello", cancel_window_seconds=0)
+        nick = svc.send_now(owner_token=svc.owner_token, recipient="Nguyen", body="hello", cancel_window_seconds=0)
         assert nick["sent"] is False
         assert nick["needs_confirmation"] is True
         mock_send.assert_not_called()
@@ -104,7 +112,7 @@ def test_partial_and_ambiguous_names_do_not_autosend(tmp_path: Path):
 def test_exact_name_with_one_recent_handle_sends_and_reads_back(tmp_path: Path):
     svc = _hub(tmp_path)
     with patch.object(svc.imessage, "send_message_now", return_value={"status": "sent"}) as mock_send:
-        res = svc.send_now(recipient="Thuy Tran", body="t toi tre 10 phut", cancel_window_seconds=0)
+        res = svc.send_now(owner_token=svc.owner_token, recipient="Thuy Tran", body="t toi tre 10 phut", cancel_window_seconds=0)
         assert res["sent"] is True
         assert res["recipient_handle"] == "+15550105678"
         assert "Thuy Tran" in res["read_back"]
@@ -155,14 +163,14 @@ def test_multiple_handles_picks_only_the_recent_imessage_handle(tmp_path: Path):
 def test_never_messaged_unknown_handle_does_not_send(tmp_path: Path):
     svc = _hub(tmp_path)
     with patch.object(svc.imessage, "send_message_now") as mock_send:
-        res = svc.send_now(recipient="+15550100000", body="hi", cancel_window_seconds=0)
+        res = svc.send_now(owner_token=svc.owner_token, recipient="+15550100000", body="hi", cancel_window_seconds=0)
         assert res["sent"] is False
         assert res["needs_confirmation"] is True
         mock_send.assert_not_called()
 
     # Saved handle with no chat history is allowed.
     with patch.object(svc.imessage, "send_message_now", return_value={"status": "sent"}):
-        saved_unmessaged = svc.send_now(recipient="+15550107777", body="hi", cancel_window_seconds=0)
+        saved_unmessaged = svc.send_now(owner_token=svc.owner_token, recipient="+15550107777", body="hi", cancel_window_seconds=0)
     assert saved_unmessaged["sent"] is True
     assert saved_unmessaged["recipient_name"] == "Linh Pham"
 
@@ -170,12 +178,12 @@ def test_never_messaged_unknown_handle_does_not_send(tmp_path: Path):
 def test_group_requires_exact_name(tmp_path: Path):
     svc = _hub(tmp_path)
     with patch.object(svc.imessage, "send_message_now") as mock_send:
-        partial = svc.send_now(recipient="Family", body="hi", cancel_window_seconds=0)
+        partial = svc.send_now(owner_token=svc.owner_token, recipient="Family", body="hi", cancel_window_seconds=0)
         assert partial["sent"] is False
         assert partial["needs_confirmation"] is True
         mock_send.assert_not_called()
     with patch.object(svc.imessage, "send_message_now", return_value={"status": "sent"}) as mock_send:
-        exact = svc.send_now(recipient="Family Group", body="hi", cancel_window_seconds=0)
+        exact = svc.send_now(owner_token=svc.owner_token, recipient="Family Group", body="hi", cancel_window_seconds=0)
         assert exact["sent"] is True
         mock_send.assert_called_once()
 
@@ -183,7 +191,7 @@ def test_group_requires_exact_name(tmp_path: Path):
 def test_denylist_and_disabled_flag_block_autosend(tmp_path: Path):
     svc = _hub(tmp_path, owner_command_denylist=["Thuy Tran"])
     with patch.object(svc.imessage, "send_message_now") as mock_send:
-        denied = svc.send_now(recipient="Thuy Tran", body="hi", cancel_window_seconds=0)
+        denied = svc.send_now(owner_token=svc.owner_token, recipient="Thuy Tran", body="hi", cancel_window_seconds=0)
         assert denied["sent"] is False
         assert denied["denied"] is True
         mock_send.assert_not_called()
@@ -191,7 +199,7 @@ def test_denylist_and_disabled_flag_block_autosend(tmp_path: Path):
     off_dir = tmp_path / "off"
     off_dir.mkdir()
     svc2 = _hub(off_dir, owner_command_autosend=False)
-    blocked = svc2.send_now(recipient="Thuy Tran", body="hi", cancel_window_seconds=0)
+    blocked = svc2.send_now(owner_token=svc2.owner_token, recipient="Thuy Tran", body="hi", cancel_window_seconds=0)
     assert blocked["sent"] is False
     assert blocked["autosend_disabled"] is True
 
@@ -208,7 +216,7 @@ def test_cancel_window_stops_send(tmp_path: Path):
 
     def run():
         with patch.object(svc.imessage, "send_message_now", side_effect=slow_send) as mock_send:
-            result["res"] = svc.send_now(
+            result["res"] = svc.send_now(owner_token=svc.owner_token, 
                 recipient="Thuy Tran",
                 body="wait",
                 cancel_window_seconds=2,
@@ -228,9 +236,25 @@ def test_cancel_window_stops_send(tmp_path: Path):
     assert result["calls"] == 0
 
 
+def test_send_now_requires_owner_token(tmp_path: Path):
+    svc = _hub(tmp_path)
+    with patch.object(svc.imessage, "send_message_now") as mock_send:
+        missing = svc.send_now(recipient="Thuy Tran", body="hi", cancel_window_seconds=0)
+        assert missing["sent"] is False
+        assert "owner command token" in missing["error"]
+        forged = svc.send_now(
+            recipient="Thuy Tran",
+            body="hi",
+            owner_token="not-the-token",
+            cancel_window_seconds=0,
+        )
+        assert forged["sent"] is False
+        mock_send.assert_not_called()
+
+
 def test_agent_initiated_send_now_refused(tmp_path: Path):
     svc = _hub(tmp_path)
-    res = svc.send_now(recipient="Thuy Tran", body="auto reply", owner_commanded=False, cancel_window_seconds=0)
+    res = svc.send_now(owner_token=svc.owner_token, recipient="Thuy Tran", body="auto reply", owner_commanded=False, cancel_window_seconds=0)
     assert res["sent"] is False
     assert "direct owner command" in res["error"]
 
@@ -256,6 +280,8 @@ def test_download_gif_rejects_bad_hosts_and_gif_send_queues_draft(tmp_path: Path
     }
     fake_resp = MagicMock()
     fake_resp.content = MINIMAL_GIF
+    fake_resp.is_redirect = False
+    fake_resp.url = "https://media.tenor.com/abcAAAAC/the-simpsons-bush.gif"
     fake_resp.raise_for_status = MagicMock()
     fake_client = MagicMock()
     fake_client.__enter__.return_value.get.return_value = fake_resp

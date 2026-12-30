@@ -211,9 +211,16 @@ def download_gif(
             last_err = f"Disallowed GIF host: {candidate}"
             continue
         try:
-            with httpx.Client(follow_redirects=True, timeout=15.0) as client:
+            with httpx.Client(follow_redirects=False, timeout=15.0) as client:
                 resp = client.get(candidate, headers={"User-Agent": "Mozilla/5.0"})
+                if resp.is_redirect:
+                    last_err = "GIF download refused an HTTP redirect"
+                    continue
                 resp.raise_for_status()
+                final_url = str(resp.url)
+                if not _is_allowed_gif_url(final_url):
+                    last_err = f"GIF download landed on a disallowed host: {final_url}"
+                    continue
                 content = resp.content
         except Exception as exc:
             last_err = str(exc)

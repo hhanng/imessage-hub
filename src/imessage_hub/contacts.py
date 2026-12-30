@@ -15,7 +15,7 @@ _NON_DIGIT_RE = re.compile(r"\D+")
 
 def normalize_handle(handle: str) -> str:
     """Normalize phone numbers to last 10 digits (or full digits if short) and emails to lowercase."""
-    h = (handle or "").strip()
+    h = (handle or "").strip().replace("\u00a0", " ").replace("\u200b", "")
     if not h:
         return ""
     if "@" in h:
