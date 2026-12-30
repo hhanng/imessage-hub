@@ -5,14 +5,12 @@ from __future__ import annotations
 import html
 
 
-def render_dashboard_html(*, csrf_token: str, port: int) -> str:
-    safe_csrf = html.escape(csrf_token, quote=True)
+def render_dashboard_html(*, port: int) -> str:
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta name="csrf-token" content="{safe_csrf}" />
 <title>iMessage Hub — Local Approval Inbox</title>
 <style>
   :root {{
@@ -473,7 +471,21 @@ def render_dashboard_html(*, csrf_token: str, port: int) -> str:
 <div id="toast" class="toast"></div>
 
 <script>
-const CSRF = document.querySelector('meta[name="csrf-token"]').getAttribute('content');
+let CSRF = sessionStorage.getItem('imessage-hub-csrf') || '';
+async function unlockInbox() {{
+  if (CSRF) return;
+  const secret = window.prompt('Paste the local approval secret from ~/.imessage-hub/approval_secret');
+  if (!secret) throw new Error('Inbox locked');
+  const res = await fetch('/ui/unlock', {{
+    method: 'POST',
+    headers: {{ 'Content-Type': 'application/json' }},
+    body: JSON.stringify({{ secret }}),
+  }});
+  const data = await res.json().catch(() => ({{}}));
+  if (!res.ok) throw new Error(data.error || 'Unlock failed');
+  CSRF = data.csrf_token;
+  sessionStorage.setItem('imessage-hub-csrf', CSRF);
+}}
 let activeTab = 'drafts';
 let _extractorInitialized = false;
 const DEFAULT_MODELS = {{
@@ -519,6 +531,7 @@ async function previewAttachment(draftId, mime) {{
   if (!box) return;
   box.innerHTML = '<span class="meta">Loading preview...</span>';
   try {{
+    await unlockInbox();
     const res = await fetch('/ui/api/drafts/' + draftId + '/attachment', {{
       headers: {{ 'X-CSRF-Token': CSRF }},
     }});
@@ -547,6 +560,7 @@ function toast(msg, isErr = false) {{
 }}
 
 async function api(path, opts = {{}}) {{
+  await unlockInbox();
   const method = opts.method || 'GET';
   const headers = {{ 'X-CSRF-Token': CSRF, ...(opts.headers || {{}}) }};
   if (opts.body) headers['Content-Type'] = 'application/json';

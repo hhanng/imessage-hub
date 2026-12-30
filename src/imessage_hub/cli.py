@@ -21,6 +21,7 @@ from imessage_hub.config import (
     HubConfig,
     ensure_runtime_dirs,
     load_config,
+    read_approval_secret,
     read_bearer_token,
     read_outbox_secret,
     save_api_key_to_env,
@@ -491,6 +492,8 @@ def cmd_serve(args: argparse.Namespace) -> int:
         cfg.server.port = args.port
     ensure_runtime_dirs(cfg)
     configure_logging(cfg)
+    from imessage_hub.config import harden_runtime_permissions
+    harden_runtime_permissions(cfg)
     app = create_app(cfg, enable_watcher=not args.no_watcher)
     print(f"[imessage-hub] Web Approval Inbox: {cfg.server.base_url}/", file=sys.stderr)
     print(f"[imessage-hub] Streamable HTTP MCP: {cfg.server.mcp_url}", file=sys.stderr)
@@ -536,19 +539,15 @@ def _approve_via_daemon(cfg: HubConfig, draft_id: int) -> dict[str, Any] | None:
     Returns None only when the daemon is not running, so nothing can have been sent yet.
     """
     # Longer than the 60s that `imsg send` gets for an attachment.
+    secret = read_approval_secret(cfg)
     with httpx.Client(base_url=cfg.server.base_url, trust_env=False, timeout=75) as client:
         try:
-            page = client.get("/")
+            resp = client.post(
+                f"/api/local/approve/{draft_id}",
+                headers={"X-Approval-Secret": secret},
+            )
         except httpx.ConnectError:
             return None
-        csrf = re.search(r'name="csrf-token" content="([^"]+)"', page.text)
-        if not csrf:
-            raise RuntimeError("the Hub daemon did not return its approval page")
-        resp = client.post(
-            f"/ui/api/drafts/{draft_id}/approve",
-            params={"via": "cli"},
-            headers={"X-CSRF-Token": csrf.group(1)},
-        )
     if resp.status_code == 504:
         raise httpx.ReadTimeout("imsg timed out inside the daemon")
     if resp.status_code != 200:
@@ -562,12 +561,12 @@ def _approve_via_daemon(cfg: HubConfig, draft_id: int) -> dict[str, Any] | None:
 
 def cmd_approve(args: argparse.Namespace) -> int:
     cfg = load_config()
-    svc = HubService(cfg)
-    draft = svc.db.get_draft(args.draft_id)
-    if not draft:
-        print(f"Draft #{args.draft_id} not found.", file=sys.stderr)
-        return 1
     if not args.yes:
+        svc = HubService(cfg)
+        draft = svc.db.get_draft(args.draft_id)
+        if not draft:
+            print(f"Draft #{args.draft_id} not found.", file=sys.stderr)
+            return 1
         print(f"Draft #{draft['id']} -> {draft['recipient_name'] or draft['recipient_handle']} ({draft['recipient_handle']})")
         if draft.get("attachment_path"):
             size_str = format_bytes(int(draft.get("attachment_bytes") or 0))
@@ -580,6 +579,7 @@ def cmd_approve(args: argparse.Namespace) -> int:
     try:
         res = _approve_via_daemon(cfg, args.draft_id)
         if res is None:
+            svc = HubService(cfg)
             res = svc.approve_and_send_trusted(args.draft_id, method="cli_approval", actor="user_cli")
     except (httpx.TimeoutException, subprocess.TimeoutExpired):
         print("Messages took too long. Check Messages before sending again.", file=sys.stderr)

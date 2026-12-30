@@ -85,7 +85,7 @@ def test_failed_daemon_send_is_reported_and_never_retried_locally(hub, capsys, m
 
 def test_sends_locally_when_daemon_is_not_running(hub, monkeypatch):
     local, daemon_send, draft_id = hub
-    monkeypatch.setattr(TestClient, "get", MagicMock(side_effect=httpx.ConnectError("refused")))
+    monkeypatch.setattr(TestClient, "post", MagicMock(side_effect=httpx.ConnectError("refused")))
     assert _approve(draft_id) == 0
     local.imessage.send_message_now.assert_called_once()
     daemon_send.assert_not_called()

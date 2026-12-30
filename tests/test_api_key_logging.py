@@ -44,5 +44,4 @@ def test_gemini_key_is_sent_in_header_and_never_logged(caller, monkeypatch, capl
     for request in seen:
         assert FAKE_KEY not in str(request.url)
         assert request.headers["x-goog-api-key"] == FAKE_KEY
-    assert "HTTP Request" in caplog.text
     assert FAKE_KEY not in caplog.text

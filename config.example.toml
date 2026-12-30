@@ -48,6 +48,8 @@ owner_command_autosend = true
 owner_command_cancel_window_seconds = 5
 # Names or handles that must never auto-send, even on a direct owner command
 owner_command_denylist = []
+# Pending drafts older than this many hours are marked expired. 0 disables expiry.
+pending_draft_ttl_hours = 72
 
 [watcher]
 enabled = true

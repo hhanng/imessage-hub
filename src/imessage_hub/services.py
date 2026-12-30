@@ -70,6 +70,16 @@ class HubService:
     # ------------------------------------------------------------------
     # Status & Diagnostics
     # ------------------------------------------------------------------
+    def expire_stale_drafts(self) -> int:
+        expired = self.db.expire_stale_pending_drafts(int(self.cfg.security.pending_draft_ttl_hours))
+        if expired:
+            self.db.log_audit(
+                "drafts_expired",
+                f"Expired {expired} stale pending draft(s)",
+                actor="system",
+            )
+        return expired
+
     def get_status(self) -> dict[str, Any]:
         taint = self.get_session_taint_info()
         allowlisted = [
