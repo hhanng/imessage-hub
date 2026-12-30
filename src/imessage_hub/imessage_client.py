@@ -551,6 +551,7 @@ end run
                     m.attributedBody,
                     m.date,
                     m.is_from_me,
+                    m.is_read,
                     m.cache_has_attachments,
                     h.id AS sender_handle
                 FROM message m
@@ -581,7 +582,66 @@ end run
                         "sender_name": "Me" if is_from_me else self.contacts.resolve(handle),
                         "counterpart_name": self.contacts.resolve(counterpart),
                         "is_from_me": is_from_me,
+                        "is_read": bool(r["is_read"]),
                         "text": body,
+                        "attachments": (
+                            self._attachments_for_message(conn, int(r["rowid"]))
+                            if r["cache_has_attachments"]
+                            else []
+                        ),
+                    }
+                )
+            return out
+        finally:
+            conn.close()
+
+    def list_unread_messages(self, limit: int = 50) -> list[dict[str, Any]]:
+        """Incoming messages Messages.app still marks unread."""
+        conn = self._connect_ro()
+        try:
+            rows = conn.execute(
+                """
+                SELECT
+                    m.ROWID AS rowid,
+                    cmj.chat_id AS chat_id,
+                    c.chat_identifier AS chat_identifier,
+                    c.display_name AS chat_display_name,
+                    m.text,
+                    m.attributedBody,
+                    m.date,
+                    m.is_from_me,
+                    m.is_read,
+                    m.cache_has_attachments,
+                    h.id AS sender_handle
+                FROM message m
+                LEFT JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
+                LEFT JOIN chat c ON c.ROWID = cmj.chat_id
+                LEFT JOIN handle h ON h.ROWID = m.handle_id
+                WHERE m.is_from_me = 0
+                  AND COALESCE(m.is_read, 0) = 0
+                  AND COALESCE(m.associated_message_type, 0) = 0
+                ORDER BY m.date DESC, m.ROWID DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            out: list[dict[str, Any]] = []
+            for r in rows:
+                handle = str(r["sender_handle"] or r["chat_identifier"] or "")
+                out.append(
+                    {
+                        "rowid": int(r["rowid"]),
+                        "chat_id": int(r["chat_id"]) if r["chat_id"] is not None else None,
+                        "chat_identifier": str(r["chat_identifier"] or ""),
+                        "chat_display_name": str(
+                            r["chat_display_name"] or self.contacts.resolve(handle)
+                        ),
+                        "timestamp": apple_timestamp_to_iso(r["date"]),
+                        "sender_handle": handle,
+                        "sender_name": self.contacts.resolve(handle),
+                        "is_from_me": False,
+                        "is_read": False,
+                        "text": extract_message_text(r["text"], r["attributedBody"]),
                         "attachments": (
                             self._attachments_for_message(conn, int(r["rowid"]))
                             if r["cache_has_attachments"]

@@ -164,12 +164,44 @@ CREATE TABLE IF NOT EXISTS watcher_state (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS scheduled_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    draft_id INTEGER,
+    recipient_handle TEXT NOT NULL,
+    recipient_name TEXT NOT NULL DEFAULT '',
+    chat_id INTEGER,
+    body TEXT NOT NULL DEFAULT '',
+    service TEXT NOT NULL DEFAULT 'auto',
+    attachment_path TEXT NOT NULL DEFAULT '',
+    send_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'scheduled',
+    reason TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS followups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    contact_handle TEXT NOT NULL DEFAULT '',
+    contact_name TEXT NOT NULL DEFAULT '',
+    chat_id INTEGER,
+    note TEXT NOT NULL,
+    due_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    source_message_rowid INTEGER,
+    notified_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_memories_contact ON memories(contact_handle);
 CREATE INDEX IF NOT EXISTS idx_memories_status ON memories(status);
 CREATE INDEX IF NOT EXISTS idx_drafts_status ON drafts(status);
 CREATE INDEX IF NOT EXISTS idx_staged_status ON staged_items(status);
 CREATE INDEX IF NOT EXISTS idx_triage_status ON triage_events(status);
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_scheduled_status ON scheduled_messages(status, send_at);
+CREATE INDEX IF NOT EXISTS idx_followups_status ON followups(status, due_at);
 """
 
 
@@ -890,4 +922,209 @@ class HubDB:
                 "injection_alerts": int(
                     conn.execute("SELECT COUNT(*) FROM triage_events WHERE injection_score >= 35").fetchone()[0]
                 ),
+                "scheduled_messages": int(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM scheduled_messages WHERE status IN ('scheduled', 'ready_for_approval')"
+                    ).fetchone()[0]
+                ),
+                "open_followups": int(
+                    conn.execute("SELECT COUNT(*) FROM followups WHERE status = 'open'").fetchone()[0]
+                ),
             }
+
+    # ------------------------------------------------------------------
+    # Scheduled messages (never auto-send; become pending drafts when due)
+    # ------------------------------------------------------------------
+    def add_scheduled_message(
+        self,
+        *,
+        recipient_handle: str,
+        recipient_name: str = "",
+        chat_id: int | None = None,
+        body: str = "",
+        service: str = "auto",
+        attachment_path: str = "",
+        send_at: str,
+        reason: str = "",
+    ) -> dict[str, Any]:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO scheduled_messages (
+                    recipient_handle, recipient_name, chat_id, body, service,
+                    attachment_path, send_at, status, reason, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?)
+                """,
+                (
+                    recipient_handle,
+                    recipient_name,
+                    chat_id,
+                    body,
+                    service,
+                    attachment_path,
+                    send_at,
+                    reason,
+                    now,
+                    now,
+                ),
+            )
+            row = conn.execute("SELECT * FROM scheduled_messages WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return _row_to_dict(row) or {}
+
+    def get_scheduled_message(self, schedule_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM scheduled_messages WHERE id = ?", (schedule_id,)).fetchone()
+        return _row_to_dict(row)
+
+    def list_scheduled_messages(
+        self,
+        *,
+        status: str | None = None,
+        limit: int = 40,
+    ) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            if status:
+                rows = conn.execute(
+                    "SELECT * FROM scheduled_messages WHERE status = ? ORDER BY send_at ASC LIMIT ?",
+                    (status, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM scheduled_messages ORDER BY send_at ASC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+        return [_row_to_dict(r) for r in rows if r is not None]  # type: ignore[misc]
+
+    def list_due_scheduled_messages(self, now_iso: str) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM scheduled_messages
+                WHERE status = 'scheduled' AND send_at <= ?
+                ORDER BY send_at ASC
+                """,
+                (now_iso,),
+            ).fetchall()
+        return [_row_to_dict(r) for r in rows if r is not None]  # type: ignore[misc]
+
+    def update_scheduled_message(
+        self,
+        schedule_id: int,
+        *,
+        status: str | None = None,
+        draft_id: int | None = None,
+    ) -> dict[str, Any] | None:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            existing = conn.execute(
+                "SELECT * FROM scheduled_messages WHERE id = ?", (schedule_id,)
+            ).fetchone()
+            if not existing:
+                return None
+            conn.execute(
+                """
+                UPDATE scheduled_messages
+                SET status = COALESCE(?, status),
+                    draft_id = COALESCE(?, draft_id),
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (status, draft_id, now, schedule_id),
+            )
+            row = conn.execute("SELECT * FROM scheduled_messages WHERE id = ?", (schedule_id,)).fetchone()
+        return _row_to_dict(row)
+
+    # ------------------------------------------------------------------
+    # Follow-up reminders (owner nudges; never auto-text anyone)
+    # ------------------------------------------------------------------
+    def add_followup(
+        self,
+        *,
+        note: str,
+        due_at: str,
+        contact_handle: str = "",
+        contact_name: str = "",
+        chat_id: int | None = None,
+        source_message_rowid: int | None = None,
+    ) -> dict[str, Any]:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO followups (
+                    contact_handle, contact_name, chat_id, note, due_at, status,
+                    source_message_rowid, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?)
+                """,
+                (
+                    contact_handle,
+                    contact_name,
+                    chat_id,
+                    note,
+                    due_at,
+                    source_message_rowid,
+                    now,
+                    now,
+                ),
+            )
+            row = conn.execute("SELECT * FROM followups WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return _row_to_dict(row) or {}
+
+    def get_followup(self, followup_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM followups WHERE id = ?", (followup_id,)).fetchone()
+        return _row_to_dict(row)
+
+    def list_followups(
+        self,
+        *,
+        status: str | None = "open",
+        due_only: bool = False,
+        now_iso: str | None = None,
+        limit: int = 40,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if status:
+            clauses.append("status = ?")
+            params.append(status)
+        if due_only:
+            clauses.append("due_at <= ?")
+            params.append(now_iso or utc_now_iso())
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM followups {where} ORDER BY due_at ASC LIMIT ?",
+                [*params, limit],
+            ).fetchall()
+        return [_row_to_dict(r) for r in rows if r is not None]  # type: ignore[misc]
+
+    def update_followup(
+        self,
+        followup_id: int,
+        *,
+        status: str | None = None,
+        note: str | None = None,
+        due_at: str | None = None,
+        notified_at: str | None = None,
+    ) -> dict[str, Any] | None:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            existing = conn.execute("SELECT * FROM followups WHERE id = ?", (followup_id,)).fetchone()
+            if not existing:
+                return None
+            conn.execute(
+                """
+                UPDATE followups
+                SET status = COALESCE(?, status),
+                    note = COALESCE(?, note),
+                    due_at = COALESCE(?, due_at),
+                    notified_at = COALESCE(?, notified_at),
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (status, note, due_at, notified_at, now, followup_id),
+            )
+            row = conn.execute("SELECT * FROM followups WHERE id = ?", (followup_id,)).fetchone()
+        return _row_to_dict(row)

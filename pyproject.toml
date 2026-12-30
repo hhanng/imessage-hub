@@ -1,6 +1,6 @@
 [project]
 name = "imessage-hub"
-version = "0.1.0"
+version = "0.3.0"
 description = "24/7 local macOS iMessage MCP server, agentic memory hub, and prompt-injection-hardened approval gateway"
 readme = "README.md"
 requires-python = ">=3.12"

@@ -607,7 +607,7 @@ function renderStatus(s) {{
   wPill.className = 'pill ' + (s.watcher?.stream_state?.includes('active') || s.watcher?.stream_state?.includes('live') ? 'ok' : 'warn');
 
   const mPill = document.getElementById('mode-pill');
-  mPill.textContent = 'Send Gate: ' + (s.security?.send_approval_mode || 'session_aware') + ' (' + (s.security?.sends_last_hour ?? 0) + '/' + (s.security?.max_sends_per_hour ?? 20) + '/hr)';
+  mPill.textContent = 'Send Gate: ' + (s.security?.send_approval_mode || 'web_only') + ' (' + (s.security?.sends_last_hour ?? 0) + '/' + (s.security?.max_sends_per_hour ?? 20) + '/hr)';
 
   if (!_extractorInitialized && s.extractor) {{
     document.getElementById('ext-backend').value = s.extractor.backend || 'gemini';

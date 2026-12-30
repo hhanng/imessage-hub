@@ -25,6 +25,12 @@
     <key>KeepAlive</key>
     <true/>
 
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+
+    <key>ProcessType</key>
+    <string>Background</string>
+
     <key>StandardOutPath</key>
     <string>__HOME__/.imessage-hub/logs/daemon.stdout.log</string>
 

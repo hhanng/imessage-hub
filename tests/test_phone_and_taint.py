@@ -21,7 +21,7 @@ from imessage_hub.config import (
     read_outbox_secret,
     save_api_key_to_env,
 )
-from imessage_hub.security import ApprovalDecision, compute_outbox_hmac
+from imessage_hub.security import compute_outbox_hmac
 from imessage_hub.server import create_app
 from imessage_hub.services import HubService
 from imessage_hub.watcher import IMessageWatcher
@@ -80,43 +80,39 @@ def _make_hub(tmp_path: Path) -> tuple[HubService, IMessageWatcher]:
     return svc, watcher
 
 
-def test_session_aware_fast_sends_when_clean_and_forces_dialog_when_tainted(tmp_path: Path):
+def test_session_aware_never_sends_without_explicit_owner_approval(tmp_path: Path):
     svc, _ = _make_hub(tmp_path)
 
-    # 1. Resolving contact with include_previews=False keeps session CLEAN
     chats = svc.list_chats(query="Jordan Taylor", include_previews=False)
     assert chats["count"] == 1
     assert svc.get_session_taint_info()["tainted"] is False
 
-    # 2. Direct send in a clean session fast-sends without macOS dialog
     draft1 = svc.create_draft(recipient_handle="+15550101234", body="On my way home!")
     with (
         patch("imessage_hub.services.confirm_send_via_mac_dialog") as mock_dialog,
         patch.object(svc.imessage, "send_message_now", return_value={"status": "sent"}) as mock_send,
     ):
         res = svc.request_send_via_mcp(draft1["id"])
-        assert res["sent"] is True
-        assert res["draft"]["approval_method"] == "session_aware_clean_fast_send"
+        assert res["sent"] is False
+        assert res["awaiting_human_approval"] is True
         mock_dialog.assert_not_called()
-        mock_send.assert_called_once()
+        # Receipts to the owner are allowed; the draft recipient must not be texted.
+        assert not any(
+            call.kwargs.get("recipient_handle") == "+15550101234" for call in mock_send.call_args_list
+        )
+        assert svc.db.get_draft(draft1["id"])["status"] == "pending"
 
-    # 3. Reading an external message TAINTS the session
     svc.read_chat(chat_id=2)
     assert svc.get_session_taint_info()["tainted"] is True
 
-    # 4. Now sending MUST force the native macOS dialog (and block if cancelled)
     draft2 = svc.create_draft(recipient_handle="+15550105678", body="Suspicious follow-up")
-    with (
-        patch(
-            "imessage_hub.services.confirm_send_via_mac_dialog",
-            return_value=ApprovalDecision(False, "mac_dialog", "Cancelled"),
-        ) as mock_dialog2,
-        patch.object(svc.imessage, "send_message_now") as mock_send2,
-    ):
+    with patch.object(svc.imessage, "send_message_now") as mock_send2:
         res2 = svc.request_send_via_mcp(draft2["id"])
         assert res2["sent"] is False
-        mock_dialog2.assert_called_once()
-        mock_send2.assert_not_called()
+        assert res2["awaiting_human_approval"] is True
+        assert not any(
+            call.kwargs.get("recipient_handle") == "+15550105678" for call in mock_send2.call_args_list
+        )
 
 
 def test_signed_drive_outbox_verifies_hmac_and_enforces_allowlist(tmp_path: Path):

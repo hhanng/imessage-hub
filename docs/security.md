@@ -14,10 +14,10 @@ An agent that can both **read incoming texts from strangers** and **call `send_i
 3. **Quarantined Zero-Tool Background Extractor (`src/imessage_hub/llm_extractor.py`):**
    - Receives **zero tools** and wraps message text in per-call randomized XML nonce delimiters (`<untrusted_imessage_XXXX>`).
    - Post-validates extracted facts and suggested drafts to drop poisoned outputs.
-4. **Session-Aware Taint Gate (`src/imessage_hub/services.py`):**
-   - Looking up a recipient with `imsg_list_chats(include_previews=False)` returns zero external message text, keeping the session clean.
-   - Reading any external message (`imsg_read_chat`, `imsg_search_messages`, `imsg_get_triage_inbox`, or `include_previews=True`) marks the session **tainted** for `taint_window_seconds` (default 600s).
-   - While tainted, `draft_request_send` automatically forces a **native macOS GUI dialog** (`default button "Cancel"`) that an injected model cannot click.
+4. **Explicit Approval Gate (`src/imessage_hub/services.py`):**
+   - Looking up a recipient with `imsg_list_chats(include_previews=False)` returns zero external message text.
+   - Reading any external message marks the session **tainted** for `taint_window_seconds` (default 600s).
+   - MCP `draft_request_send` never delivers a message. `web_only` and `session_aware` wait for a Web Inbox click, `imessage-hub approve`, or Note-to-Self `YES <id>`. `mac_dialog` requires a native macOS GUI click (`default button "Cancel"`).
 5. **HMAC-SHA256 Phone Outbox & Apple-ID Self-Chat Verification:**
    - Optional Google Drive outbox files require a valid HMAC-SHA256 signature computed with `~/.imessage-hub/outbox_secret` (`0600`).
    - Note-to-Self commands (`YES <id>`, `/gem ...`) require `is_from_me == True` AND a configured `owner_handles` match.

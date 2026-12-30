@@ -3,7 +3,7 @@
 <p align="center">
   <a href="docs/mcp-tools.md"><img src="https://img.shields.io/badge/Docs-1a1a1a?style=for-the-badge" alt="Documentation" /></a>
   <a href="SECURITY.md"><img src="https://img.shields.io/badge/Security-1a1a1a?style=for-the-badge" alt="Security" /></a>
-  <a href="docs/mcp-tools.md"><img src="https://img.shields.io/badge/MCP_Tools-19-1a1a1a?style=for-the-badge" alt="19 MCP Tools" /></a>
+  <a href="docs/mcp-tools.md"><img src="https://img.shields.io/badge/MCP_Tools-35-1a1a1a?style=for-the-badge" alt="35 MCP Tools" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-1a1a1a?style=for-the-badge" alt="MIT License" /></a>
 </p>
 
@@ -18,7 +18,7 @@
 
 ---
 
-iMessage Hub runs locally on your MacBook (`127.0.0.1:8765`), watches incoming iMessages 24/7, extracts events, tasks, and context into a shared SQLite + Markdown memory vault, and exposes 19 MCP tools across your AI clients—while defending against prompt injections embedded in incoming texts.
+iMessage Hub runs locally on your MacBook (`127.0.0.1:8765`), watches incoming iMessages 24/7, extracts events, tasks, and context into a shared SQLite + Markdown memory vault, and exposes 35 MCP tools so a personal secretary such as [Mochi](https://github.com/hhanng/mochi) can read, triage, and draft texts in your voice. Outbound messages stay queued until you explicitly approve them.
 
 ## Requirements
 
@@ -75,6 +75,33 @@ Toggle anytime with one click in the Local Web Inbox (`http://127.0.0.1:8765/`) 
 
 Switching away from Ollama automatically runs `ollama stop` to free Mac RAM.
 
+## Connect Mochi or any MCP client
+
+The daemon must be running (`imessage-hub serve` or the LaunchAgent). Then point the client at the stdio proxy, which reads `~/.imessage-hub/token` itself:
+
+```json
+{
+  "mcpServers": {
+    "imessage-hub": {
+      "command": "/Users/<your-username>/.imessage-hub/venv/bin/imessage-hub",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Mochi, or any other assistant, can use the same entry. Streamable HTTP is also available at `http://127.0.0.1:8765/mcp` with `Authorization: Bearer <contents of ~/.imessage-hub/token>`. Direct JSON-RPC is `POST http://127.0.0.1:8765/api/rpc`.
+
+Secretary loop for texting:
+
+1. `imsg_secretary_briefing` or `imsg_unread` / `imsg_needs_reply`
+2. `contacts_search` / `imsg_list_chats` to resolve the person
+3. `voice_get_profile(contact=...)` then `draft_reply` in your real texting voice, including casual Vietnamese
+4. Show you the draft. `draft_request_send` only asks for approval
+5. You approve in the Web Inbox, with `imessage-hub approve <id>`, a macOS dialog, or `YES <id>` in Note to Self on iPhone
+
+Nothing in the MCP tool set can deliver a message without that OK. Scheduled texts become pending drafts at the chosen time and wait for the same approval.
+
 ## Usage
 
 ```bash
@@ -102,7 +129,7 @@ Incoming iMessages are treated strictly as **untrusted external data**:
 - **Untrusted Data Envelopes:** External texts (`is_from_me == false`) are tagged `UNTRUSTED_EXTERNAL_DATA`, stripped of hidden zero-width/bidi Unicode, and scored by a prompt-injection scanner.
 - **Quarantined Zero-Tool Watcher:** Background extraction runs with **zero tools** (no send, no shell, no write), randomized XML nonce delimiters, and strict Pydantic validation.
 - **Local OTP / 2FA Redaction:** Verification codes and short-code senders are redacted/skipped locally before any LLM sees them.
-- **Session-Aware Outbound Send Gate:** Clean direct desktop commands fast-send smoothly; reading external texts taints the session and automatically forces a **native macOS approval dialog** (`Cancel` default) or CSRF-protected **Local Web Inbox** click, with SHA-256 draft verification and an hourly rate limit.
+- **Explicit Outbound Send Gate:** MCP `draft_request_send` never delivers a message. Delivery waits for a CSRF-protected **Local Web Inbox** click, `imessage-hub approve`, a native macOS approval dialog, or your own `YES <id>` in Note to Self. Drafts keep SHA-256 body and attachment hashes, plus an hourly rate limit.
 - **Loopback Only:** Binds strictly to `127.0.0.1` with Host-header DNS-rebinding checks and `0600` local tokens/keys in `~/.imessage-hub/`.
 
 See [SECURITY.md](SECURITY.md) and [docs/security.md](docs/security.md) for the full threat model.
@@ -112,7 +139,7 @@ See [SECURITY.md](SECURITY.md) and [docs/security.md](docs/security.md) for the 
 | Guide | Description |
 |-------|-------------|
 | [docs/full-disk-access.md](docs/full-disk-access.md) | One-time macOS Full Disk Access & Contacts setup |
-| [docs/mcp-tools.md](docs/mcp-tools.md) | All 19 MCP tools and manual client config snippets |
+| [docs/mcp-tools.md](docs/mcp-tools.md) | All 35 MCP tools and manual client config snippets |
 | [docs/security.md](docs/security.md) | Prompt-injection defense architecture & taint gating |
 | [docs/phone-bridge.md](docs/phone-bridge.md) | Optional Gemini iOS Custom Gem + Note-to-Self `/gem` bridge |
 | [SECURITY.md](SECURITY.md) | Security policy, reporting, and pre-commit privacy audit |

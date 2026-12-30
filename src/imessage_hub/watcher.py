@@ -31,7 +31,24 @@ from imessage_hub.vault import sync_markdown_vault
 
 logger = logging.getLogger("imessage_hub.watcher")
 
-_SELF_CONFIRM_RE = re.compile(r"^(?P<verb>yes|approve|send|no|cancel|reject)\s+#?(?P<id>\d+)\s*$", re.IGNORECASE)
+_SELF_CONFIRM_RE = re.compile(
+    r"^(?P<verb>yes|approve|send|ok|gui|gửi|dong[\s-]?y|đồng[\s-]?ý|"
+    r"no|cancel|reject|khong|không|huy|hủy)\s+#?(?P<id>\d+)\s*$",
+    re.IGNORECASE,
+)
+_SELF_CONFIRM_YES = {
+    "yes",
+    "approve",
+    "send",
+    "ok",
+    "gui",
+    "gửi",
+    "dong y",
+    "dong-y",
+    "dongy",
+    "đồng ý",
+    "đồng-ý",
+}
 
 
 class IMessageWatcher:
@@ -75,7 +92,7 @@ class IMessageWatcher:
         if m := _SELF_CONFIRM_RE.match(text):
             verb = m.group("verb").lower()
             draft_id = int(m.group("id"))
-            if verb in {"yes", "approve", "send"}:
+            if verb in _SELF_CONFIRM_YES or verb.replace(" ", "") in {"dongy", "đồngý"}:
                 try:
                     res = self.service.approve_and_send_trusted(
                         draft_id,
@@ -416,9 +433,17 @@ class IMessageWatcher:
         """Sweep new messages from chat.db since last stored ROWID (safe across sleep/wake)."""
         ok, err = self.service.imessage.can_read_chat_db()
         self.db.set_state("last_heartbeat", utc_now_iso())
+        schedule_res = self.service.release_due_schedules()
+        followup_res = self.service.notify_due_followups()
         if not ok:
             self.db.set_state("stream_state", "awaiting_full_disk_access")
-            return {"ok": False, "error": err, "processed": 0}
+            return {
+                "ok": False,
+                "error": err,
+                "processed": 0,
+                "schedules_released": schedule_res.get("released", 0),
+                "followups_notified": followup_res.get("notified", 0),
+            }
 
         latest_rowid = self.service.imessage.get_latest_rowid()
         stored = self.db.get_state("last_rowid")
@@ -434,7 +459,13 @@ class IMessageWatcher:
                 f"Anchored 24/7 watcher at chat.db ROWID {latest_rowid} (only new messages will be triaged).",
                 actor="watcher",
             )
-            return {"ok": True, "anchored_at_rowid": latest_rowid, "processed": 0}
+            return {
+                "ok": True,
+                "anchored_at_rowid": latest_rowid,
+                "processed": 0,
+                "schedules_released": schedule_res.get("released", 0),
+                "followups_notified": followup_res.get("notified", 0),
+            }
         else:
             since_rowid = int(stored)
 
@@ -451,7 +482,15 @@ class IMessageWatcher:
             sync_markdown_vault(self.cfg, self.db)
 
         self.db.set_state("stream_state", "active")
-        return {"ok": True, "since_rowid": since_rowid, "new_last_rowid": max_seen, "processed": len(results), "results": results}
+        return {
+            "ok": True,
+            "since_rowid": since_rowid,
+            "new_last_rowid": max_seen,
+            "processed": len(results),
+            "results": results,
+            "schedules_released": schedule_res.get("released", 0),
+            "followups_notified": followup_res.get("notified", 0),
+        }
 
     async def _catchup_loop(self) -> None:
         interval = max(5, int(self.cfg.watcher.catchup_interval_seconds))
@@ -477,11 +516,12 @@ class IMessageWatcher:
         while not self._stop_event.is_set():
             ok, _ = self.service.imessage.can_read_chat_db()
             if not ok:
+                self.db.set_state("stream_state", "awaiting_full_disk_access")
                 try:
                     await asyncio.wait_for(self._stop_event.wait(), timeout=30)
                 except asyncio.TimeoutError:
                     continue
-                break
+                continue
 
             cmd = [imsg_bin, "watch", "--json", "--debounce", "300ms"]
             stored = self.db.get_state("last_rowid")
