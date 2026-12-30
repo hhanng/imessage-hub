@@ -434,6 +434,7 @@ class IMessageWatcher:
         """Sweep new messages from chat.db since last stored ROWID (safe across sleep/wake)."""
         ok, err = self.service.imessage.can_read_chat_db()
         self.db.set_state("last_heartbeat", utc_now_iso())
+        self.service.expire_stale_drafts()
         schedule_res = self.service.release_due_schedules()
         followup_res = self.service.notify_due_followups()
         if not ok:

@@ -17,11 +17,14 @@ from pydantic import BaseModel
 from imessage_hub.config import (
     HubConfig,
     ensure_runtime_dirs,
+    harden_runtime_permissions,
     load_config,
     load_local_env,
+    read_approval_secret,
     read_bearer_token,
     update_extractor_in_config,
 )
+from imessage_hub.logging_setup import configure_logging
 from imessage_hub.integrations import build_google_calendar_url
 from imessage_hub.mcp_server import build_mcp_server, execute_rpc_action
 from imessage_hub.security import validate_attachment_path
@@ -80,9 +83,13 @@ def create_app(cfg: HubConfig | None = None, *, enable_watcher: bool = True) -> 
     resolved_cfg = cfg or load_config()
     ensure_runtime_dirs(resolved_cfg)
     bearer_token = read_bearer_token(resolved_cfg)
+    approval_secret = read_approval_secret(resolved_cfg)
     csrf_token = secrets.token_urlsafe(32)
 
     service = HubService(resolved_cfg)
+    service.expire_stale_drafts()
+    harden_runtime_permissions(resolved_cfg)
+    configure_logging(resolved_cfg)
     watcher = IMessageWatcher(service)
     mcp_server = build_mcp_server(resolved_cfg, direct_service=service, prefer_daemon=False)
     mcp_asgi = mcp_server.streamable_http_app(
@@ -141,11 +148,14 @@ def create_app(cfg: HubConfig | None = None, *, enable_watcher: bool = True) -> 
                     status_code=401,
                 )
 
-        # 3. Protect Web Inbox UI mutating endpoints with CSRF + loopback Origin check
+        # 3. Protect Web Inbox endpoints. CSRF is issued only after unlock with the approval secret.
         if path.startswith("/ui/api/"):
             supplied_csrf = request.headers.get("x-csrf-token") or ""
-            if not hmac.compare_digest(supplied_csrf, csrf_token):
-                return JSONResponse({"error": "Invalid or missing CSRF token"}, status_code=403)
+            supplied_secret = request.headers.get("x-approval-secret") or ""
+            csrf_ok = bool(supplied_csrf) and hmac.compare_digest(supplied_csrf, csrf_token)
+            secret_ok = bool(supplied_secret) and hmac.compare_digest(supplied_secret, approval_secret)
+            if not (csrf_ok or secret_ok):
+                return JSONResponse({"error": "Unlock the inbox or present the local approval secret"}, status_code=403)
             if request.method in {"POST", "PUT", "DELETE", "PATCH"}:
                 origin = request.headers.get("origin")
                 if origin and origin not in allowed_origins:
@@ -184,7 +194,7 @@ def create_app(cfg: HubConfig | None = None, *, enable_watcher: bool = True) -> 
     # ------------------------------------------------------------------
     @app.get("/", response_class=HTMLResponse)
     async def dashboard() -> HTMLResponse:
-        html_doc = render_dashboard_html(csrf_token=csrf_token, port=resolved_cfg.server.port)
+        html_doc = render_dashboard_html(port=resolved_cfg.server.port)
         return HTMLResponse(
             content=html_doc,
             headers={
@@ -198,6 +208,38 @@ def create_app(cfg: HubConfig | None = None, *, enable_watcher: bool = True) -> 
                 ),
             },
         )
+
+    @app.post("/ui/unlock")
+    async def ui_unlock(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception:
+            payload = {}
+        supplied = str((payload or {}).get("secret") or "")
+        if not supplied or not hmac.compare_digest(supplied, approval_secret):
+            return JSONResponse({"error": "Invalid approval secret"}, status_code=403)
+        return JSONResponse({"ok": True, "csrf_token": csrf_token})
+
+    @app.post("/api/local/approve/{draft_id}")
+    async def local_approve(draft_id: int, request: Request) -> dict[str, Any]:
+        supplied = request.headers.get("x-approval-secret") or ""
+        if not supplied or not hmac.compare_digest(supplied, approval_secret):
+            raise HTTPException(status_code=403, detail="Local approval secret required")
+        try:
+            return await asyncio.to_thread(
+                service.approve_and_send_trusted,
+                draft_id,
+                method="cli_approval",
+                actor="user_cli",
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except subprocess.TimeoutExpired as exc:
+            raise HTTPException(
+                status_code=504, detail="Messages took too long. Check Messages before sending again."
+            ) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/ui/api/status")
     async def ui_status() -> dict[str, Any]:
@@ -376,4 +418,5 @@ def create_app(cfg: HubConfig | None = None, *, enable_watcher: bool = True) -> 
     app.state.hub_service = service
     app.state.csrf_token = csrf_token
     app.state.bearer_token = bearer_token
+    app.state.approval_secret = approval_secret
     return app

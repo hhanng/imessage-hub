@@ -46,6 +46,10 @@ class PathsConfig(BaseModel):
         return self.data_dir / "owner_command_token"
 
     @property
+    def approval_secret_path(self) -> Path:
+        return self.data_dir / "approval_secret"
+
+    @property
     def outbox_secret_path(self) -> Path:
         return self.data_dir / "outbox_secret"
 
@@ -102,6 +106,7 @@ class SecurityConfig(BaseModel):
     owner_command_autosend: bool = True
     owner_command_cancel_window_seconds: int = 5
     owner_command_denylist: list[str] = Field(default_factory=list)
+    pending_draft_ttl_hours: int = 72
 
 
 class WatcherConfig(BaseModel):
@@ -318,6 +323,17 @@ def ensure_runtime_dirs(cfg: HubConfig) -> str:
     else:
         os.chmod(owner_token_path, 0o600)
 
+    approval_path = cfg.paths.approval_secret_path
+    if not approval_path.exists():
+        approval_secret = secrets.token_urlsafe(32)
+        fd = os.open(approval_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, (approval_secret + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+    else:
+        os.chmod(approval_path, 0o600)
+
     # Generate or load per-install HMAC secret for Google Drive Outbox verification (never in Google Drive)
     outbox_secret_path = cfg.paths.outbox_secret_path
     if not outbox_secret_path.exists():
@@ -329,6 +345,8 @@ def ensure_runtime_dirs(cfg: HubConfig) -> str:
             os.close(fd)
     else:
         os.chmod(outbox_secret_path, 0o600)
+
+    harden_runtime_permissions(cfg)
 
     # Copy example config on first init if missing
     if not cfg.paths.config_path.exists():
@@ -344,6 +362,34 @@ def read_bearer_token(cfg: HubConfig) -> str:
     if not cfg.paths.token_path.exists():
         return ensure_runtime_dirs(cfg)
     return cfg.paths.token_path.read_text(encoding="utf-8").strip()
+
+
+def read_approval_secret(cfg: HubConfig) -> str:
+    """Read the local approval secret used by CLI and Web Inbox unlock."""
+    if not cfg.paths.approval_secret_path.exists():
+        ensure_runtime_dirs(cfg)
+    return cfg.paths.approval_secret_path.read_text(encoding="utf-8").strip()
+
+
+def harden_runtime_permissions(cfg: HubConfig) -> None:
+    """Force 0600 on secrets, database files, and every file under logs/."""
+    for path in (
+        cfg.paths.token_path,
+        cfg.paths.owner_command_token_path,
+        cfg.paths.approval_secret_path,
+        cfg.paths.outbox_secret_path,
+        cfg.paths.env_path,
+        cfg.paths.hub_db_path,
+        Path(str(cfg.paths.hub_db_path) + "-wal"),
+        Path(str(cfg.paths.hub_db_path) + "-shm"),
+    ):
+        if path.exists():
+            os.chmod(path, 0o600)
+    if cfg.paths.log_dir.exists():
+        os.chmod(cfg.paths.log_dir, 0o700)
+        for log_file in cfg.paths.log_dir.iterdir():
+            if log_file.is_file():
+                os.chmod(log_file, 0o600)
 
 
 def read_owner_command_token(cfg: HubConfig) -> str:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -232,6 +233,8 @@ class HubDB:
         self.db_path = db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
+        if self.db_path.exists():
+            os.chmod(self.db_path, 0o600)
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -725,6 +728,25 @@ class HubDB:
             )
             row = conn.execute("SELECT * FROM drafts WHERE id = ?", (draft_id,)).fetchone()
         return _row_to_dict(row)
+
+    def expire_stale_pending_drafts(self, ttl_hours: int) -> int:
+        if ttl_hours <= 0:
+            return 0
+        cutoff = (datetime.now(timezone.utc) - timedelta(hours=ttl_hours)).replace(microsecond=0).isoformat()
+        now = utc_now_iso()
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE drafts
+                SET status = 'expired',
+                    approval_method = 'expired',
+                    error = 'Expired before approval',
+                    updated_at = ?
+                WHERE status = 'pending' AND created_at < ?
+                """,
+                (now, cutoff),
+            )
+            return int(cur.rowcount or 0)
 
     def count_sent_last_hour(self) -> int:
         cutoff = (datetime.now(timezone.utc) - timedelta(hours=1)).replace(microsecond=0).isoformat()
