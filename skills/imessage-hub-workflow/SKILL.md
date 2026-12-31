@@ -27,6 +27,7 @@ Use this skill whenever the user asks to check iMessages, search message history
 
 ## Common Flows
 - **Voice-Cloned Drafting (Always Do Before drafting):** Call `voice_get_profile(contact=<name_or_handle>)` so every drafted message matches the user's real texting voice, including casual Vietnamese or Vietglish. Prefer `contact_specific_sent_examples`. If the profile does not exist yet, call `voice_build_profile()`.
+- **GIFs (Search First, Generate Fallback):** Always search existing GIF libraries first via `gif_search` / `gif_send` (GIPHY, KLIPY, Tenor). Only call `gif_generate` when no matching library GIF exists or when the user explicitly asks to create/draw a custom GIF.
 - **Secretary briefing:** Call `imsg_secretary_briefing()`. Summarize unread texts, chats that need a reply, pending drafts, due follow-ups, and scheduled messages waiting for approval.
 - **Answering a Contact:** Call `voice_get_profile(contact=...)` + `contact_profile(contact=...)` + `imsg_summarize_thread(contact=...)` + `memory_search(contact=...)`, then `draft_reply(...)`.
 - **Later send:** `schedule_message(...)` saves the text. At the due time it becomes a pending draft and still needs approval.

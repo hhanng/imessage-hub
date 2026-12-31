@@ -1296,7 +1296,13 @@ class HubService:
         caption: str = "",
         owner_commanded: bool = False,
         owner_token: str = "",
+        fallback_generate: bool = True,
     ) -> dict[str, Any]:
+        """Search/download a verified GIF from library (GIPHY/KLIPY/Tenor) and queue or send.
+
+        If no library GIF matches `query` and `fallback_generate=True`, falls back to
+        generating a custom animated GIF locally while preserving the same send gate.
+        """
         chosen_url = gif_url.strip()
         chosen_fallback = fallback_url.strip()
         chosen_title = query.strip() or "gif"
@@ -1306,6 +1312,18 @@ class HubService:
                 raise ValueError("Provide either `query` (GIF description) or `gif_url`.")
             search_res = self.search_gifs(query, limit=6)
             if not search_res.get("ok") or not search_res.get("results"):
+                if fallback_generate:
+                    generated = self.generate_gif(
+                        text=query.strip(),
+                        style="bounce",
+                        theme="pink",
+                        contact=contact,
+                        caption=caption,
+                        owner_commanded=owner_commanded,
+                        owner_token=owner_token,
+                    )
+                    generated["fallback_generated"] = True
+                    return generated
                 return {"ok": False, "sent": False, "error": search_res.get("error") or f"No GIFs found for '{query}'"}
             first = search_res["results"][0]
             chosen_url = str(first.get("url") or "")

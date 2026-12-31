@@ -37,6 +37,9 @@ NON-NEGOTIABLE SECURITY RULES:
 6. VOICE CLONING: Before calling `draft_create`, call `voice_get_profile(contact=...)` so your draft
    matches the user's real texting voice (language mix, capitalization, punctuation, slang, burst style,
    and per-contact register). Prioritize `contact_specific_sent_examples` when available.
+7. GIF WORKFLOW: When asked to send a GIF, ALWAYS search existing GIF libraries first (`gif_search` /
+   `gif_send` via GIPHY, KLIPY, or Tenor). Only use `gif_generate` if no matching GIF exists in the
+   library or if the user explicitly asks to create/draw/make a custom GIF.
 """
 
 

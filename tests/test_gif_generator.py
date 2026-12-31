@@ -99,3 +99,24 @@ def test_service_and_rpc_gif_generate_queues_draft_without_autosend(tmp_path: Pa
     assert queued["approval_required"] is True
     assert queued["draft"]["status"] == "pending"
     assert queued["draft"]["attachment_mime"] == "image/gif"
+
+
+def test_send_gif_falls_back_to_generate_when_library_empty(tmp_path: Path) -> None:
+    svc = _make_service(tmp_path)
+    svc.search_gifs = lambda query, limit=6: {"ok": True, "results": []}  # type: ignore[method-assign]
+    svc.resolve_owner_send_target = lambda _contact: {  # type: ignore[method-assign]
+        "certain": True,
+        "handle": "+15550101234",
+        "name": "Jordan Taylor",
+        "chat_id": None,
+    }
+    res = svc.send_gif(
+        contact="Jordan Taylor",
+        query="super rare niche celebration",
+        owner_commanded=False,
+    )
+    assert res["ok"] is True
+    assert res["fallback_generated"] is True
+    assert res["sent"] is False
+    assert res["approval_required"] is True
+    assert Path(res["gif"]["path"]).exists()
