@@ -34,6 +34,7 @@ FORBIDDEN_FILENAMES = {
     "approval_secret",
     "owner_command_token",
     "android_bridge_token",
+    "android_web_state.json",
     ".DS_Store",
 }
 FORBIDDEN_SUFFIXES = {".db", ".db-wal", ".db-shm", ".pem", ".key"}

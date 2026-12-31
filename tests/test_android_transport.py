@@ -19,6 +19,7 @@ from imessage_hub.android_transport import (
     AndroidHttpTransport,
     parse_adb_content_rows,
 )
+from imessage_hub.android_web_transport import GoogleMessagesWebTransport
 from imessage_hub.cli import main as cli_main
 from imessage_hub.config import (
     ExtractorConfig,
@@ -369,3 +370,189 @@ def test_transport_config_persistence_and_cli(tmp_path: Path, monkeypatch: pytes
     assert out_json["ok"] is True
     assert out_json["active_backend"] == "android_adb"
     assert load_config().transport.adb_serial == "TESTSERIAL"
+
+    # CLI `transport android_web --headed` persists headless flag cleanly
+    rc3 = cli_main(["transport", "android_web", "--headed"])
+    assert rc3 == 0
+    out_web = json.loads(capsys.readouterr().out)
+    assert out_web["ok"] is True
+    assert out_web["active_backend"] == "android_web"
+    assert load_config().transport.google_messages_headless is False
+
+
+def test_google_messages_web_transport_end_to_end_rcs_and_attachments(tmp_path: Path):
+    class FakeGoogleMessagesDriver:
+        def __init__(self) -> None:
+            self.paired = True
+            self.sent_calls: list[dict[str, object]] = []
+            self.convs: dict[str, dict[str, object]] = {
+                "conv_99": {
+                    "conversation_id": "conv_99",
+                    "display_name": "Linh Pham",
+                    "handle": "+15550109876",
+                    "service": "RCS/SMS",
+                    "last_message_preview": "Tối nay đi ăn bún bò ko?",
+                    "last_message_is_from_me": False,
+                    "unread": True,
+                    "last_message_at": "2026-12-31T18:00:00+00:00",
+                }
+            }
+            self.messages: dict[str, list[dict[str, object]]] = {
+                "conv_99": [
+                    {
+                        "message_id": "gmsg_1",
+                        "is_from_me": True,
+                        "text": "oke lát t nhắn lại nha",
+                        "timestamp": "2026-12-31T17:50:00+00:00",
+                        "attachments": [],
+                    },
+                    {
+                        "message_id": "gmsg_2",
+                        "is_from_me": False,
+                        "text": "Tối nay đi ăn bún bò ko?",
+                        "timestamp": "2026-12-31T18:00:00+00:00",
+                        "attachments": [],
+                    },
+                ]
+            }
+
+        def check_paired(self) -> tuple[bool, str]:
+            if not self.paired:
+                return False, "Not paired"
+            return True, "paired:google_messages_web"
+
+        def list_conversations(self, *, limit: int = 25) -> list[dict[str, object]]:
+            return list(self.convs.values())[:limit]
+
+        def read_conversation(self, conversation_id: str, *, limit: int = 30):
+            if conversation_id not in self.convs:
+                return None, []
+            return self.convs[conversation_id], list(self.messages[conversation_id])[-limit:]
+
+        def send_message(
+            self,
+            *,
+            recipient: str,
+            body: str = "",
+            attachment_path: str | None = None,
+            conversation_id: str | None = None,
+        ) -> dict[str, object]:
+            call = {
+                "recipient": recipient,
+                "body": body,
+                "attachment_path": attachment_path,
+                "conversation_id": conversation_id,
+            }
+            self.sent_calls.append(call)
+            return {"sent": True, "via": "google_messages_web", "service": "RCS/SMS", **call}
+
+        def close(self) -> None:
+            pass
+
+    cfg = HubConfig(
+        paths=PathsConfig(
+            data_dir=tmp_path / "data",
+            vault_dir=tmp_path / "vault",
+            outbox_dir=tmp_path / "outbox",
+            chat_db_path=tmp_path / "missing-chat.db",
+        ),
+        security=SecurityConfig(
+            send_approval_mode="web_only",
+            owner_command_autosend=True,
+            owner_command_cancel_window_seconds=0,
+        ),
+        extractor=ExtractorConfig(backend="heuristic"),
+        transport=TransportConfig(backend="android_web"),
+    )
+    ensure_runtime_dirs(cfg)
+    driver = FakeGoogleMessagesDriver()
+
+    with patch(
+        "imessage_hub.android_web_transport.PlaywrightMessagesWebDriver",
+        return_value=driver,
+    ):
+        svc = HubService(cfg)
+        assert isinstance(svc.transport, GoogleMessagesWebTransport)
+
+        status = svc.get_status()
+        assert status["transport"]["backend"] == "android_web"
+        assert status["transport"]["ready"] is True
+        assert status["issues"] == []
+
+        chats = svc.list_chats(include_previews=False)
+        assert chats["count"] == 1
+        assert chats["chats"][0]["display_name"] == "Linh Pham"
+        assert chats["chats"][0]["service"] == "RCS/SMS"
+        assert stat.S_IMODE(os.stat(cfg.paths.android_web_state_path).st_mode) == 0o600
+
+        unread = svc.list_unread()
+        assert unread["ok"] is True
+        assert len(unread["messages"]) == 1
+        assert "bún bò" in unread["messages"][0]["text"]
+
+        # Create a small valid GIF file to test RCS/MMS attachment send through approval gate
+        gif_path = tmp_path / "cheers.gif"
+        gif_path.write_bytes(b"GIF89a\x01\x00\x01\x00\x00\x00\x00;")
+
+        draft = svc.create_draft(
+            recipient_handle="+15550109876",
+            recipient_name="Linh Pham",
+            body="Đi luôn!",
+            attachment_path=str(gif_path),
+        )
+        # MCP request_send_via_mcp MUST NOT send
+        req_res = svc.request_send_via_mcp(draft["id"])
+        assert req_res["sent"] is False
+        assert driver.sent_calls == []
+
+        # Explicit approval sends text + GIF attachment in-thread to conv_99
+        approved = svc.approve_and_send_trusted(draft["id"], method="web_inbox_click", actor="user_web_ui")
+        assert approved["sent"] is True
+        assert len(driver.sent_calls) == 1
+        assert driver.sent_calls[0]["conversation_id"] == "conv_99"
+        assert driver.sent_calls[0]["attachment_path"] == str(gif_path.resolve())
+
+        # Direct owner send_now with token works on android_web too
+        owner_tok = read_owner_command_token(cfg)
+        sn = svc.send_now(
+            recipient="Linh Pham",
+            body="7h gặp nha",
+            owner_token=owner_tok,
+            cancel_window_seconds=0,
+        )
+        assert sn["sent"] is True
+        assert len(driver.sent_calls) == 2
+
+        # Watcher anchors and catches new incoming RCS messages
+        watcher = IMessageWatcher(svc)
+        anchor = watcher.run_catchup_sync()
+        assert anchor["ok"] is True
+
+        driver.messages["conv_99"].append(
+            {
+                "message_id": "gmsg_3",
+                "is_from_me": False,
+                "text": "Your login code is 445566",
+                "timestamp": "2026-12-31T18:05:00+00:00",
+                "attachments": [],
+            }
+        )
+        sync2 = watcher.run_catchup_sync()
+        assert sync2["ok"] is True
+        assert sync2["processed"] == 1
+        assert sync2["results"][0]["redacted_otp"] is True
+        assert svc.db.get_state("stream_state") == "active_android_web"
+
+        # Voice Twin scans sent Google Messages history
+        vp = svc.voice.build_profile(max_imessages=50)
+        assert vp["ok"] is True
+        assert vp["sources"]["android_sms"] >= 1
+
+        # FastAPI health endpoint reports android_web
+        app = create_app(cfg, enable_watcher=False)
+        with TestClient(app) as client:
+            h = client.get("/api/health").json()
+            assert h["ok"] is True
+            assert h["transport"] == "android_web"
+            assert h["transport_ready"] is True
+

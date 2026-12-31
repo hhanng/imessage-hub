@@ -400,11 +400,16 @@ def cmd_setup(_args: argparse.Namespace) -> int:
 
     print("0) Choose your messaging phone platform:")
     print("   [1] Apple iMessage / SMS (macOS Messages.app)")
-    print("   [2] Android via Termux HTTP Bridge (Recommended for Android — SMS/Contacts over USB or LAN)")
-    print("   [3] Android via ADB directly (USB or Wireless Debugging, zero Android app install)\n")
+    print("   [2] Android — Google Messages for Web (Recommended: zero phone app, SMS + RCS + GIFs, scan QR once)")
+    print("   [3] Android — Termux HTTP Bridge (24/7 local SMS over USB or Wi-Fi/Tailscale)")
+    print("   [4] Android — Direct ADB (USB or Wireless Debugging)\n")
     default_plat = "1" if sys.platform == "darwin" else "2"
-    plat_choice = input(f"Select [1-3] (default {default_plat}): ").strip() or default_plat
+    plat_choice = input(f"Select [1-4] (default {default_plat}): ").strip() or default_plat
     if plat_choice == "2":
+        update_transport_in_config(cfg, backend="android_web")
+        print("  Configured transport: android_web (Google Messages for Web)")
+        print("  Run `imessage-hub android-pair` next to scan the QR code once.\n")
+    elif plat_choice == "3":
         bridge_url = input(
             f"Android bridge URL (default {cfg.transport.android_bridge_url}): "
         ).strip() or cfg.transport.android_bridge_url
@@ -412,7 +417,7 @@ def cmd_setup(_args: argparse.Namespace) -> int:
         print(f"  Configured transport: android_http ({bridge_url})")
         print(f"  Bridge Bearer token saved at: {cfg.paths.android_bridge_token_path} (0600)")
         print("  Run `imessage-hub android-token` to view the token for `android_bridge/termux_bridge.py`.\n")
-    elif plat_choice == "3":
+    elif plat_choice == "4":
         serial = input("Optional ADB device serial or ip:port (press Enter to auto-detect): ").strip()
         update_transport_in_config(cfg, backend="android_adb", adb_serial=serial)
         print(f"  Configured transport: android_adb (serial={serial or 'auto'})\n")
@@ -696,12 +701,14 @@ def cmd_outbox_secret(_args: argparse.Namespace) -> int:
 
 def cmd_transport(args: argparse.Namespace) -> int:
     cfg = load_config()
+    headless_opt = False if getattr(args, "headed", False) else (True if getattr(args, "headless", False) else None)
     updated = update_transport_in_config(
         cfg,
         backend=args.backend,
         adb_serial=args.adb_serial,
         android_bridge_url=args.bridge_url,
         adb_send_method=args.adb_send_method,
+        google_messages_headless=headless_opt,
     )
     restarted = _restart_launchagent_if_loaded() if sys.platform == "darwin" else False
     svc = HubService(cfg)
@@ -721,6 +728,26 @@ def cmd_transport(args: argparse.Namespace) -> int:
         )
     )
     return 0
+
+
+def cmd_android_pair(args: argparse.Namespace) -> int:
+    from imessage_hub.android_web_transport import pair_google_messages_interactive
+
+    cfg = load_config()
+    ensure_runtime_dirs(cfg)
+    print(
+        "Opening Google Messages for Web...\n"
+        "On your Android phone: open Google Messages -> Profile -> Device pairing -> QR code scanner\n"
+        "Tip: toggle 'Remember this computer' so future runs stay signed in headlessly.",
+        file=sys.stderr,
+    )
+    res = pair_google_messages_interactive(cfg, timeout_seconds=int(args.timeout))
+    if res.get("ok") and not args.no_switch:
+        update_transport_in_config(cfg, backend="android_web")
+        res["transport_switched"] = "android_web"
+        res["daemon_restarted"] = _restart_launchagent_if_loaded() if sys.platform == "darwin" else False
+    print(json.dumps(res, indent=2))
+    return 0 if res.get("ok") else 1
 
 
 def cmd_android_token(args: argparse.Namespace) -> int:
@@ -904,13 +931,23 @@ def main(argv: list[str] | None = None) -> int:
 
     p_trans = sub.add_parser(
         "transport",
-        help="Switch messaging transport between imessage (macOS), android_adb (USB/Wi-Fi ADB), android_http (Termux/companion bridge), or auto",
+        help="Switch messaging transport between imessage, android_web (Google Messages QR), android_http (Termux bridge), android_adb, or auto",
     )
-    p_trans.add_argument("backend", choices=["imessage", "android_adb", "android_http", "auto"])
+    p_trans.add_argument("backend", choices=["imessage", "android_web", "android_adb", "android_http", "auto"])
     p_trans.add_argument("--adb-serial", default=None, help="Optional ADB device serial or ip:port")
     p_trans.add_argument("--bridge-url", default=None, help="Android HTTP bridge URL (default http://127.0.0.1:8766)")
     p_trans.add_argument("--adb-send-method", choices=["auto", "isms", "termux_adb"], default=None)
+    p_trans.add_argument("--headed", action="store_true", help="Keep Google Messages Chromium window visible")
+    p_trans.add_argument("--headless", action="store_true", help="Run Google Messages Chromium headlessly (default)")
     p_trans.set_defaults(func=cmd_transport)
+
+    p_apair = sub.add_parser(
+        "android-pair",
+        help="Pair your Android phone via Google Messages for Web QR code (no phone app/proxy required)",
+    )
+    p_apair.add_argument("--timeout", type=int, default=180, help="Seconds to wait for QR scan (default 180)")
+    p_apair.add_argument("--no-switch", action="store_true", help="Do not automatically switch transport to android_web")
+    p_apair.set_defaults(func=cmd_android_pair)
 
     p_atoken = sub.add_parser(
         "android-token",

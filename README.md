@@ -26,7 +26,7 @@ This project builds on the MIT-licensed [khanimation/imessage-hub](https://githu
 
 - **Phone platform (pick one, switch anytime via `imessage-hub transport`):**
   - **iOS / macOS:** macOS signed into **Messages.app** + Homebrew (`uv`, [`imsg`](https://github.com/steipete/imsg)) + one-time Full Disk Access, **OR**
-  - **Android (works on macOS, Linux, Windows):** Android phone connected via the bundled [`android_bridge/termux_bridge.py`](android_bridge/termux_bridge.py) (`android_http`, recommended) or USB/Wireless ADB (`android_adb`) — see [docs/android-setup.md](docs/android-setup.md)
+  - **Android (works on macOS, Linux, Windows):** Android phone via **Google Messages for Web** (`android_web` — zero phone app/proxy, scan QR once, supports SMS + RCS + GIFs), bundled [`android_bridge/termux_bridge.py`](android_bridge/termux_bridge.py) (`android_http`), or USB/Wireless ADB (`android_adb`) — see [docs/android-setup.md](docs/android-setup.md)
 - **One AI backend** (pick during setup, toggle anytime):
   - **Gemini API key** from [Google AI Studio](https://aistudio.google.com/apikey) *(Recommended — Paid Tier is private and ~$0.05/month, zero Mac RAM)*, **or**
   - **Local Ollama** ([ollama.com](https://ollama.com)) *(100% offline & free, e.g. `ollama pull gemma3:4b`)*, **or**
@@ -131,7 +131,9 @@ imessage-hub set-key gemini
 # Allowlist trusted contacts for hands-free phone auto-send
 imessage-hub allowlist add "Jordan Taylor"
 
-# Switch messaging transport (macOS iMessage vs Android HTTP bridge vs Android ADB)
+# Switch messaging transport (macOS iMessage vs Google Messages Web vs Termux HTTP vs ADB)
+imessage-hub android-pair            # Pair Android via Google Messages QR (SMS + RCS + GIFs, zero phone app)
+imessage-hub transport android_web
 imessage-hub transport android_http
 imessage-hub transport android_adb
 imessage-hub transport imessage
@@ -165,7 +167,7 @@ See [SECURITY.md](SECURITY.md) and [docs/security.md](docs/security.md) for the 
 
 | Guide | Description |
 |-------|-------------|
-| [docs/android-setup.md](docs/android-setup.md) | Android setup guide (Termux HTTP Bridge + USB/Wireless ADB, macOS/Linux/Windows) |
+| [docs/android-setup.md](docs/android-setup.md) | Android setup guide (Google Messages Web QR, Termux HTTP Bridge, & USB/Wireless ADB) |
 | [docs/connect-any-ai.md](docs/connect-any-ai.md) | Connect Claude, Ollama, Cursor, Antigravity, LM Studio, OpenAI, or any custom AI |
 | [docs/full-disk-access.md](docs/full-disk-access.md) | One-time macOS Full Disk Access & Contacts setup |
 | [docs/mcp-tools.md](docs/mcp-tools.md) | All 40 MCP tools and manual client config snippets |

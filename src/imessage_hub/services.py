@@ -103,6 +103,11 @@ class HubService:
                     "Full Disk Access is missing, so chat.db cannot be read. "
                     "Grant it to the daemon Python binary and imsg, then restart imessage-hub."
                 )
+            elif transport_name == "android_web":
+                issues.append(
+                    str(permissions.get("transport_message") or "Google Messages for Web is not paired yet.")
+                    + " Run `imessage-hub android-pair` and scan the QR code once."
+                )
             elif transport_name == "android_adb":
                 issues.append(
                     str(permissions.get("transport_message") or "Android ADB device is not connected.")
@@ -280,7 +285,12 @@ class HubService:
 
     def _permission_failure(self, exc: Exception) -> dict[str, Any]:
         transport_name = getattr(self.imessage, "transport_name", "imessage")
-        if transport_name == "android_adb":
+        if transport_name == "android_web":
+            fix = (
+                "Install Playwright (`pip install playwright && playwright install chromium`), "
+                "then run `imessage-hub android-pair` and scan the QR code in Google Messages on your Android phone."
+            )
+        elif transport_name == "android_adb":
             fix = (
                 "Install Android Platform Tools (`adb`), enable USB/Wireless Debugging on your Android phone, "
                 "and verify `adb devices` shows your device as `device`."

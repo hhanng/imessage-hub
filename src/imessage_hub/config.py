@@ -62,6 +62,14 @@ class PathsConfig(BaseModel):
         return self.data_dir / "android_bridge_token"
 
     @property
+    def google_messages_profile_dir(self) -> Path:
+        return self.data_dir / "google_messages_profile"
+
+    @property
+    def android_web_state_path(self) -> Path:
+        return self.data_dir / "android_web_state.json"
+
+    @property
     def env_path(self) -> Path:
         return self.data_dir / ".env"
 
@@ -145,12 +153,14 @@ class IntegrationsConfig(BaseModel):
 
 
 class TransportConfig(BaseModel):
-    backend: Literal["imessage", "android_adb", "android_http", "auto"] = "imessage"
+    backend: Literal["imessage", "android_web", "android_adb", "android_http", "auto"] = "imessage"
     adb_bin: str = Field(default_factory=_default_adb_bin)
     adb_serial: str = ""
     adb_send_method: Literal["auto", "isms", "termux_adb"] = "auto"
     android_bridge_url: str = "http://127.0.0.1:8766"
     android_bridge_timeout_seconds: int = 20
+    google_messages_headless: bool = True
+    google_messages_timeout_seconds: int = 25
 
 
 class HubConfig(BaseModel):
@@ -315,10 +325,11 @@ def update_extractor_in_config(
 def update_transport_in_config(
     cfg: HubConfig,
     *,
-    backend: Literal["imessage", "android_adb", "android_http", "auto"],
+    backend: Literal["imessage", "android_web", "android_adb", "android_http", "auto"],
     adb_serial: str | None = None,
     android_bridge_url: str | None = None,
     adb_send_method: Literal["auto", "isms", "termux_adb"] | None = None,
+    google_messages_headless: bool | None = None,
 ) -> TransportConfig:
     """Persist [transport] settings to ~/.imessage-hub/config.toml and update cfg in place."""
     ensure_runtime_dirs(cfg)
@@ -329,6 +340,8 @@ def update_transport_in_config(
         cfg.transport.android_bridge_url = android_bridge_url.strip()
     if adb_send_method is not None:
         cfg.transport.adb_send_method = adb_send_method
+    if google_messages_headless is not None:
+        cfg.transport.google_messages_headless = bool(google_messages_headless)
 
     conf_path = cfg.paths.config_path
     text = conf_path.read_text(encoding="utf-8") if conf_path.exists() else ""
@@ -341,6 +354,7 @@ def update_transport_in_config(
         "adb_serial": f'"{_escape_toml(cfg.transport.adb_serial)}"',
         "adb_send_method": f'"{_escape_toml(cfg.transport.adb_send_method)}"',
         "android_bridge_url": f'"{_escape_toml(cfg.transport.android_bridge_url)}"',
+        "google_messages_headless": "true" if cfg.transport.google_messages_headless else "false",
     }
 
     if "[transport]" in text:
@@ -469,6 +483,7 @@ def harden_runtime_permissions(cfg: HubConfig) -> None:
         cfg.paths.approval_secret_path,
         cfg.paths.outbox_secret_path,
         cfg.paths.android_bridge_token_path,
+        cfg.paths.android_web_state_path,
         cfg.paths.env_path,
         cfg.paths.hub_db_path,
         Path(str(cfg.paths.hub_db_path) + "-wal"),
@@ -476,6 +491,8 @@ def harden_runtime_permissions(cfg: HubConfig) -> None:
     ):
         if path.exists():
             os.chmod(path, 0o600)
+    if cfg.paths.google_messages_profile_dir.exists():
+        os.chmod(cfg.paths.google_messages_profile_dir, 0o700)
     if cfg.paths.log_dir.exists():
         os.chmod(cfg.paths.log_dir, 0o700)
         for log_file in cfg.paths.log_dir.iterdir():

@@ -79,7 +79,10 @@ def resolve_transport_backend(cfg: HubConfig) -> str:
         return backend
     if sys.platform == "darwin" and cfg.paths.chat_db_path.exists():
         return "imessage"
-    # Prefer Android HTTP companion if explicitly pointed to a non-default URL or reachable, else ADB
+    # Prefer Google Messages for Web if already paired locally
+    if cfg.paths.google_messages_profile_dir.exists() and any(cfg.paths.google_messages_profile_dir.iterdir()):
+        return "android_web"
+    # Next prefer Android HTTP companion if explicitly pointed to a non-default URL, else ADB
     bridge_url = (cfg.transport.android_bridge_url or "").strip()
     if bridge_url and bridge_url != "http://127.0.0.1:8766":
         return "android_http"
@@ -87,12 +90,16 @@ def resolve_transport_backend(cfg: HubConfig) -> str:
 
 
 def create_transport(cfg: HubConfig, contacts: ContactsResolver) -> MessagingTransport:
-    """Instantiate the configured messaging transport (iMessage, Android ADB, or Android HTTP)."""
+    """Instantiate the configured messaging transport (iMessage, Android Web, ADB, or HTTP)."""
     backend = resolve_transport_backend(cfg)
     if backend == "imessage":
         from imessage_hub.imessage_client import IMessageClient
 
         return IMessageClient(cfg, contacts)
+    if backend == "android_web":
+        from imessage_hub.android_web_transport import GoogleMessagesWebTransport
+
+        return GoogleMessagesWebTransport(cfg, contacts)
     if backend == "android_adb":
         from imessage_hub.android_transport import AndroidAdbTransport
 
@@ -103,5 +110,5 @@ def create_transport(cfg: HubConfig, contacts: ContactsResolver) -> MessagingTra
         return AndroidHttpTransport(cfg, contacts)
     raise ValueError(
         f"Unsupported transport backend {backend!r}. "
-        "Expected one of: 'imessage', 'android_adb', 'android_http', 'auto'."
+        "Expected one of: 'imessage', 'android_web', 'android_adb', 'android_http', 'auto'."
     )

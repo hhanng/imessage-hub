@@ -607,6 +607,7 @@ function renderStatus(s) {{
   const fdaPill = document.getElementById('fda-pill');
   const labels = {{
     imessage: ready ? 'iMessage (chat.db): Connected' : 'iMessage: Needs Full Disk Access',
+    android_web: ready ? 'Android (Google Messages Web): Connected' : 'Android (Google Messages Web): Not Paired',
     android_adb: ready ? 'Android (ADB): Connected' : 'Android (ADB): Disconnected',
     android_http: ready ? 'Android (Bridge): Connected' : 'Android (Bridge): Disconnected',
   }};
@@ -620,6 +621,9 @@ function renderStatus(s) {{
     if (transport === 'imessage') {{
       banner.innerHTML = '<strong>Full Disk Access needed:</strong> ' + msg +
         ' — Grant Full Disk Access to the daemon binary or terminal running <code>imessage-hub serve</code>, then restart.';
+    }} else if (transport === 'android_web') {{
+      banner.innerHTML = '<strong>Google Messages for Web not paired:</strong> ' + msg +
+        ' — Run <code>imessage-hub android-pair</code> and scan the QR code in Google Messages on your Android phone.';
     }} else if (transport === 'android_adb') {{
       banner.innerHTML = '<strong>Android ADB device not connected:</strong> ' + msg +
         ' — Enable USB/Wireless Debugging and run <code>imessage-hub android-devices</code>.';

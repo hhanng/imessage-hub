@@ -97,10 +97,14 @@ apple_notes_folder = "iMessage Context"
 [transport]
 # Messaging phone backend:
 #   "imessage"     -> macOS Messages.app (`chat.db` + `imsg`) [default]
+#   "android_web"  -> Google Messages for Web (zero phone app/proxy, scan QR once, SMS + RCS + GIFs)
 #   "android_http" -> Android phone running `android_bridge/termux_bridge.py` (USB `adb forward` or LAN/Tailscale)
 #   "android_adb"  -> Android phone connected directly via USB / Wireless ADB (no Android app required)
 #   "auto"         -> Uses iMessage on macOS when `chat.db` exists, else Android
 backend = "imessage"
+# Google Messages for Web options (used when backend = "android_web")
+google_messages_headless = true
+google_messages_timeout_seconds = 25
 # Optional ADB binary path (auto-detected from PATH if omitted)
 adb_bin = "adb"
 # Optional ADB device serial or Wireless Debugging address (e.g. "192.168.1.50:5555")
