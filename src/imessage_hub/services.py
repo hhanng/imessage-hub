@@ -6,6 +6,7 @@ import hmac
 import re
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 from imessage_hub.config import HubConfig, ensure_runtime_dirs, read_outbox_secret, read_owner_command_token
@@ -1311,9 +1312,15 @@ class HubService:
             chosen_title = str(first.get("title") or query)
             provider = str(first.get("provider") or "tenor_public")
 
+        default_home_data = (Path.home() / ".imessage-hub").resolve()
+        gif_cache_dir = (
+            Path.home() / "Library" / "Caches" / "imessage-hub" / "gifs"
+            if self.cfg.paths.data_dir.resolve() == default_home_data
+            else self.cfg.paths.data_dir / "cache" / "gifs"
+        )
         downloaded = download_gif(
             chosen_url,
-            self.cfg.paths.data_dir / "cache" / "gifs",
+            gif_cache_dir,
             fallback_url=chosen_fallback,
             slug_hint=chosen_title,
         )
