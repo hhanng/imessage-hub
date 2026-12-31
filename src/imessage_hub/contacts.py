@@ -7,6 +7,7 @@ import sqlite3
 import time
 import unicodedata
 from pathlib import Path
+from typing import Callable
 
 from imessage_hub.db import HubDB
 
@@ -33,15 +34,35 @@ def fold_name(name: str) -> str:
 
 
 class ContactsResolver:
-    """Resolves raw phone/email handles to display names via Apple Contacts + local policies."""
+    """Resolves raw phone/email handles to display names via Apple Contacts, Android, and local policies."""
 
-    def __init__(self, db: HubDB | None = None, cache_ttl_seconds: int = 300) -> None:
+    def __init__(
+        self,
+        db: HubDB | None = None,
+        cache_ttl_seconds: int = 300,
+        external_provider: Callable[[], list[tuple[str, str]]] | None = None,
+        use_apple_contacts: bool = True,
+    ) -> None:
         self.db = db
         self.cache_ttl_seconds = cache_ttl_seconds
+        self._external_provider = external_provider
+        self._use_apple_contacts = use_apple_contacts
         self._cache: dict[str, str] = {}
         self._book: dict[tuple[str, str], str] = {}
         self._last_loaded: float = 0.0
         self._addressbook_accessible: bool = False
+
+    def set_external_provider(
+        self,
+        provider: Callable[[], list[tuple[str, str]]] | None,
+        *,
+        exclusive: bool = False,
+    ) -> None:
+        """Attach an external contacts provider (e.g., Android ADB or HTTP bridge) and reset cache."""
+        self._external_provider = provider
+        if exclusive:
+            self._use_apple_contacts = False
+        self._last_loaded = 0.0
 
     def _discover_addressbook_dbs(self) -> list[Path]:
         base = Path.home() / "Library" / "Application Support" / "AddressBook"
@@ -69,7 +90,7 @@ class ContactsResolver:
         book: dict[tuple[str, str], str] = {}
         accessible = False
 
-        for db_path in self._discover_addressbook_dbs():
+        for db_path in (self._discover_addressbook_dbs() if self._use_apple_contacts else []):
             try:
                 conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)
                 accessible = True
@@ -107,6 +128,22 @@ class ContactsResolver:
                     conn.close()
             except Exception:
                 continue
+
+        # Merge contacts from external transport (e.g. Android ADB or Termux/HTTP bridge)
+        if self._external_provider is not None:
+            try:
+                ext_pairs = self._external_provider() or []
+                if ext_pairs:
+                    accessible = True
+                for raw_name, raw_handle in ext_pairs:
+                    name = (raw_name or "").strip()
+                    handle = (raw_handle or "").strip()
+                    norm = normalize_handle(handle)
+                    if name and norm:
+                        mapping.setdefault(norm, name)
+                        book.setdefault((name, norm), handle)
+            except Exception:
+                pass
 
         # Local contact_policies overrides always win
         if self.db is not None:

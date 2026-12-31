@@ -85,9 +85,19 @@ def extract_message_text(text: str | None, attributed_body: bytes | memoryview |
 class IMessageClient:
     """Read-only iMessage query engine + safeguarded `imsg send` wrapper."""
 
+    transport_name: str = "imessage"
+    supports_live_watch: bool = True
+
     def __init__(self, cfg: HubConfig, contacts: ContactsResolver) -> None:
         self.cfg = cfg
         self.contacts = contacts
+
+    def is_ready(self) -> tuple[bool, str]:
+        return self.can_read_chat_db()
+
+    def fetch_contacts(self) -> list[tuple[str, str]]:
+        # macOS Apple Contacts are read natively by ContactsResolver.
+        return []
 
     @property
     def chat_db_path(self) -> Path:
@@ -125,6 +135,9 @@ class IMessageClient:
         memo_path = shutil.which("memo")
         ollama_path = shutil.which("ollama")
         return {
+            "transport": self.transport_name,
+            "transport_ready": chat_ok,
+            "transport_message": chat_msg,
             "chat_db_readable": chat_ok,
             "chat_db_message": chat_msg,
             "chat_db_path": str(self.chat_db_path),
@@ -652,6 +665,60 @@ end run
             return out
         finally:
             conn.close()
+
+    def get_sent_messages_for_voice(
+        self,
+        *,
+        limit: int = 3000,
+        contact: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Fetch user-sent messages for Voice Twin profiling."""
+        conn = self._connect_ro()
+        try:
+            clauses = ["m.is_from_me = 1", "COALESCE(m.associated_message_type, 0) = 0"]
+            params: list[Any] = []
+            if contact:
+                like = f"%{contact.strip()}%"
+                clauses.append("(h.id LIKE ? OR c.chat_identifier LIKE ? OR c.display_name LIKE ?)")
+                params.extend([like, like, like])
+            sql = f"""
+            SELECT
+                m.text,
+                m.attributedBody,
+                m.date,
+                COALESCE(c.chat_identifier, h.id, '') AS recipient
+            FROM message m
+            LEFT JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
+            LEFT JOIN chat c ON c.ROWID = cmj.chat_id
+            LEFT JOIN handle h ON h.ROWID = m.handle_id
+            WHERE {' AND '.join(clauses)}
+            ORDER BY m.date DESC
+            LIMIT ?
+            """
+            rows = conn.execute(sql, [*params, limit * 2]).fetchall()
+        finally:
+            conn.close()
+
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            raw_text = extract_message_text(r["text"], r["attributedBody"])
+            if not raw_text:
+                continue
+            raw_ts = float(r["date"] or 0)
+            sec = raw_ts / 1_000_000_000.0 if abs(raw_ts) > 1e12 else raw_ts
+            unix_ts = sec + APPLE_EPOCH_OFFSET if raw_ts else 0.0
+            out.append(
+                {
+                    "text": raw_text,
+                    "source": "imessage",
+                    "timestamp": unix_ts,
+                    "recipient": str(r["recipient"] or ""),
+                }
+            )
+            if len(out) >= limit:
+                break
+        out.reverse()
+        return out
 
     def _send_via_applescript(
         self,

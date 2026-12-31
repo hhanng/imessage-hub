@@ -602,16 +602,31 @@ async function refreshAll() {{
 }}
 
 function renderStatus(s) {{
-  const fdaOk = s.permissions && s.permissions.chat_db_readable;
+  const transport = (s.transport && s.transport.backend) || (s.permissions && s.permissions.transport) || 'imessage';
+  const ready = !!(s.permissions && (s.permissions.transport_ready ?? s.permissions.chat_db_readable));
   const fdaPill = document.getElementById('fda-pill');
-  fdaPill.textContent = fdaOk ? 'chat.db: Connected' : 'chat.db: Needs Full Disk Access';
-  fdaPill.className = 'pill ' + (fdaOk ? 'ok' : 'warn');
+  const labels = {{
+    imessage: ready ? 'iMessage (chat.db): Connected' : 'iMessage: Needs Full Disk Access',
+    android_adb: ready ? 'Android (ADB): Connected' : 'Android (ADB): Disconnected',
+    android_http: ready ? 'Android (Bridge): Connected' : 'Android (Bridge): Disconnected',
+  }};
+  fdaPill.textContent = labels[transport] || (ready ? `${{transport}}: Connected` : `${{transport}}: Disconnected`);
+  fdaPill.className = 'pill ' + (ready ? 'ok' : 'warn');
 
   const banner = document.getElementById('fda-banner');
-  if (!fdaOk) {{
+  if (!ready) {{
     banner.style.display = 'block';
-    banner.innerHTML = '<strong>Full Disk Access needed:</strong> ' + esc(s.permissions?.chat_db_message || '') +
-      ' — Grant Full Disk Access to the daemon binary or terminal running <code>imessage-hub serve</code>, then restart.';
+    const msg = esc((s.permissions && (s.permissions.transport_message || s.permissions.chat_db_message)) || '');
+    if (transport === 'imessage') {{
+      banner.innerHTML = '<strong>Full Disk Access needed:</strong> ' + msg +
+        ' — Grant Full Disk Access to the daemon binary or terminal running <code>imessage-hub serve</code>, then restart.';
+    }} else if (transport === 'android_adb') {{
+      banner.innerHTML = '<strong>Android ADB device not connected:</strong> ' + msg +
+        ' — Enable USB/Wireless Debugging and run <code>imessage-hub android-devices</code>.';
+    }} else {{
+      banner.innerHTML = '<strong>Android HTTP bridge offline:</strong> ' + msg +
+        ' — Start <code>android_bridge/termux_bridge.py</code> on your Android phone (and <code>imessage-hub android-devices --forward</code> over USB).';
+    }}
   }} else {{
     banner.style.display = 'none';
   }}

@@ -169,11 +169,15 @@ def create_app(cfg: HubConfig | None = None, *, enable_watcher: bool = True) -> 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
         status = await asyncio.to_thread(service.get_status)
+        perms = status.get("permissions", {})
+        transport_ready = bool(perms.get("transport_ready", perms.get("chat_db_readable")))
         return {
             "ok": True,
             "service": "imessage-hub",
             "version": "0.3.0",
-            "chat_db_readable": bool(status.get("permissions", {}).get("chat_db_readable")),
+            "transport": perms.get("transport", "imessage"),
+            "transport_ready": transport_ready,
+            "chat_db_readable": bool(perms.get("chat_db_readable")),
         }
 
     @app.get("/api/tools")

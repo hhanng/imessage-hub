@@ -27,7 +27,15 @@ CHECKS: list[tuple[str, re.Pattern[str]]] = [
     ),
 ]
 
-FORBIDDEN_FILENAMES = {".env", "token", "outbox_secret", "approval_secret", "owner_command_token", ".DS_Store"}
+FORBIDDEN_FILENAMES = {
+    ".env",
+    "token",
+    "outbox_secret",
+    "approval_secret",
+    "owner_command_token",
+    "android_bridge_token",
+    ".DS_Store",
+}
 FORBIDDEN_SUFFIXES = {".db", ".db-wal", ".db-shm", ".pem", ".key"}
 BINARY_MEDIA_SUFFIXES = {".mp4", ".gif", ".png", ".jpg", ".jpeg", ".webp", ".ico"}
 

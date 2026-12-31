@@ -1,14 +1,14 @@
-# Optional: Talk to Gemini in the Gemini iOS App → Auto-Send from Your MacBook
+# Optional: Talk to Gemini in the Gemini App (iOS & Android) → Auto-Send from Your Hub
 
-This optional bridge lets you open the **Gemini iOS app**, dictate naturally (or use Gemini Live), have Gemini polish your message, and have your 24/7 MacBook send it via iMessage—with **zero VPN and zero open network ports**.
+This optional bridge lets you open the **Gemini app on iPhone or Android**, dictate naturally (or use Gemini Live), have Gemini polish your message, and have your 24/7 hub send it via iMessage or Android SMS—with **zero VPN and zero open network ports**.
 
 ---
 
 ## Prerequisite: Sync Your Outbox & Vault in Google Drive
 In `~/.imessage-hub/config.toml`, point `vault_dir` and `outbox_dir` at a folder inside Google Drive for Desktop (for example `~/My Drive/iMessage Hub/vault` and `~/My Drive/iMessage Hub/outbox`), then restart the daemon.
 
-## Step 1: Enable Google Workspace Extensions in Gemini iOS
-1. Open the **Gemini app** on your iPhone.
+## Step 1: Enable Google Workspace Extensions in Gemini (iOS / Android)
+1. Open the **Gemini app** on your iPhone or Android phone.
 2. Tap your **Profile icon → Settings → Extensions**.
 3. Turn **ON**:
    - **Google Workspace** (Drive, Gmail, Docs)

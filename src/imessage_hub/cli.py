@@ -21,11 +21,14 @@ from imessage_hub.config import (
     HubConfig,
     ensure_runtime_dirs,
     load_config,
+    read_android_bridge_token,
     read_approval_secret,
     read_bearer_token,
     read_outbox_secret,
+    save_android_bridge_token,
     save_api_key_to_env,
     update_extractor_in_config,
+    update_transport_in_config,
 )
 from imessage_hub.mcp_server import build_mcp_server
 from imessage_hub.security import format_bytes
@@ -385,17 +388,40 @@ def cmd_configure_clients(args: argparse.Namespace) -> int:
 
 
 def cmd_setup(_args: argparse.Namespace) -> int:
-    """Interactive first-time setup wizard for macOS users."""
+    """Interactive first-time setup wizard for macOS (iMessage) and Android users."""
     cfg = load_config()
     ensure_runtime_dirs(cfg)
-    svc = HubService(cfg)
-    sync_markdown_vault(cfg, svc.db)
 
     print("\n============================================================")
-    print("  iMessage Hub — First-Time macOS Setup")
+    print("  iMessage Hub — First-Time Setup (iOS/macOS & Android)")
     print("============================================================\n")
     print(f"Runtime state & secrets (0700): {cfg.paths.data_dir}")
     print(f"Markdown vault:                 {cfg.paths.vault_dir}\n")
+
+    print("0) Choose your messaging phone platform:")
+    print("   [1] Apple iMessage / SMS (macOS Messages.app)")
+    print("   [2] Android via Termux HTTP Bridge (Recommended for Android — SMS/Contacts over USB or LAN)")
+    print("   [3] Android via ADB directly (USB or Wireless Debugging, zero Android app install)\n")
+    default_plat = "1" if sys.platform == "darwin" else "2"
+    plat_choice = input(f"Select [1-3] (default {default_plat}): ").strip() or default_plat
+    if plat_choice == "2":
+        bridge_url = input(
+            f"Android bridge URL (default {cfg.transport.android_bridge_url}): "
+        ).strip() or cfg.transport.android_bridge_url
+        update_transport_in_config(cfg, backend="android_http", android_bridge_url=bridge_url)
+        print(f"  Configured transport: android_http ({bridge_url})")
+        print(f"  Bridge Bearer token saved at: {cfg.paths.android_bridge_token_path} (0600)")
+        print("  Run `imessage-hub android-token` to view the token for `android_bridge/termux_bridge.py`.\n")
+    elif plat_choice == "3":
+        serial = input("Optional ADB device serial or ip:port (press Enter to auto-detect): ").strip()
+        update_transport_in_config(cfg, backend="android_adb", adb_serial=serial)
+        print(f"  Configured transport: android_adb (serial={serial or 'auto'})\n")
+    else:
+        update_transport_in_config(cfg, backend="imessage")
+        print("  Configured transport: imessage (macOS Messages.app)\n")
+
+    svc = HubService(cfg)
+    sync_markdown_vault(cfg, svc.db)
 
     print("1) Choose your 24/7 background extraction backend:")
     print("   [1] Gemini API (Recommended — paid tier ~$0.05/mo, private, zero Mac RAM)")
@@ -448,32 +474,44 @@ def cmd_setup(_args: argparse.Namespace) -> int:
                 print(f"  [--] {r['client']}: {r.get('reason') or r.get('error') or 'skipped'}")
 
     # Step 3: Optional 24/7 macOS LaunchAgent
-    ans_daemon = input("\n3) Install & start the 24/7 background daemon (macOS LaunchAgent)? [Y/n]: ").strip().lower()
-    if ans_daemon in {"", "y", "yes"}:
-        cmd_install_daemon(argparse.Namespace())
-    else:
-        print(f"  Skipped. Start manually anytime with: {_executable_path()} serve")
-
-    # Step 4: macOS Full Disk Access instructions
-    perms = svc.imessage.check_permissions()
-    print("\n4) macOS Full Disk Access check:")
-    if perms["chat_db_readable"]:
-        print("  [OK] ~/Library/Messages/chat.db is already readable!")
-    else:
-        print("  Action required (one-time) for 24/7 access:")
-        print("  Open: System Settings -> Privacy & Security -> Full Disk Access -> click '+' -> press Cmd+Shift+G")
-        print("  Add these exact two binaries:")
-        print(f"    1. {perms['resolved_python_bin']}")
-        if perms.get("imsg_path"):
-            print(f"    2. {perms['imsg_path']}")
+    if sys.platform == "darwin":
+        ans_daemon = input("\n3) Install & start the 24/7 background daemon (macOS LaunchAgent)? [Y/n]: ").strip().lower()
+        if ans_daemon in {"", "y", "yes"}:
+            cmd_install_daemon(argparse.Namespace())
         else:
-            print("    2. (install imsg first: brew install steipete/tap/imsg)")
-        ans_open = input("\n  Open macOS Full Disk Access settings now? [Y/n]: ").strip().lower()
-        if ans_open in {"", "y", "yes"}:
-            subprocess.run(
-                ["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"],
-                check=False,
-            )
+            print(f"  Skipped. Start manually anytime with: {_executable_path()} serve")
+    else:
+        print(f"\n3) Background daemon: run `{_executable_path()} serve` (or add a systemd/Task Scheduler unit).")
+
+    # Step 4: Transport readiness check (Full Disk Access for macOS iMessage, or Android bridge/ADB)
+    perms = svc.imessage.check_permissions()
+    transport_name = str(perms.get("transport") or "imessage")
+    if transport_name == "imessage":
+        print("\n4) macOS Full Disk Access check:")
+        if perms["chat_db_readable"]:
+            print("  [OK] ~/Library/Messages/chat.db is already readable!")
+        else:
+            print("  Action required (one-time) for 24/7 access:")
+            print("  Open: System Settings -> Privacy & Security -> Full Disk Access -> click '+' -> press Cmd+Shift+G")
+            print("  Add these exact two binaries:")
+            print(f"    1. {perms['resolved_python_bin']}")
+            if perms.get("imsg_path"):
+                print(f"    2. {perms['imsg_path']}")
+            else:
+                print("    2. (install imsg first: brew install steipete/tap/imsg)")
+            ans_open = input("\n  Open macOS Full Disk Access settings now? [Y/n]: ").strip().lower()
+            if ans_open in {"", "y", "yes"}:
+                subprocess.run(
+                    ["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"],
+                    check=False,
+                )
+    else:
+        print(f"\n4) Android transport check ({transport_name}):")
+        if perms.get("transport_ready"):
+            print(f"  [OK] Android transport connected ({perms.get('transport_message')})!")
+        else:
+            print(f"  [Action needed] {perms.get('transport_message')}")
+            print("  See docs/android-setup.md for 2-minute ADB / Termux bridge setup.")
 
     print("\n============================================================")
     print(f"  Web Approval Inbox: {cfg.server.base_url}/")
@@ -522,7 +560,10 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
     print(json.dumps(status, indent=2, default=str))
     for issue in status.get("issues") or []:
         print(f"Issue: {issue}", file=sys.stderr)
-    return 0 if status["permissions"]["chat_db_readable"] else 2
+    ready = bool(
+        status["permissions"].get("transport_ready", status["permissions"].get("chat_db_readable"))
+    )
+    return 0 if ready else 2
 
 
 def cmd_drafts(args: argparse.Namespace) -> int:
@@ -653,6 +694,85 @@ def cmd_outbox_secret(_args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_transport(args: argparse.Namespace) -> int:
+    cfg = load_config()
+    updated = update_transport_in_config(
+        cfg,
+        backend=args.backend,
+        adb_serial=args.adb_serial,
+        android_bridge_url=args.bridge_url,
+        adb_send_method=args.adb_send_method,
+    )
+    restarted = _restart_launchagent_if_loaded() if sys.platform == "darwin" else False
+    svc = HubService(cfg)
+    ready, detail = svc.imessage.is_ready()
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "transport": updated.model_dump(),
+                "active_backend": getattr(svc.imessage, "transport_name", updated.backend),
+                "ready": ready,
+                "detail": detail,
+                "config_path": str(cfg.paths.config_path),
+                "daemon_restarted": restarted,
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def cmd_android_token(args: argparse.Namespace) -> int:
+    cfg = load_config()
+    if args.set_token:
+        raw = getpass.getpass("Paste Android bridge Bearer token (input hidden): ").strip()
+        if not raw:
+            print("Aborted: empty token.", file=sys.stderr)
+            return 1
+        path = save_android_bridge_token(cfg, raw)
+        print(json.dumps({"ok": True, "saved_to": str(path), "permissions": "0600"}, indent=2))
+        return 0
+    print(read_android_bridge_token(cfg))
+    return 0
+
+
+def cmd_android_devices(args: argparse.Namespace) -> int:
+    from imessage_hub.android_transport import list_adb_devices
+
+    cfg = load_config()
+    adb = shutil.which(cfg.transport.adb_bin) or shutil.which("adb")
+    if not adb:
+        print(json.dumps({"ok": False, "error": "adb not found in PATH", "devices": []}, indent=2))
+        return 1
+    devices = list_adb_devices(adb)
+    forwarded = False
+    forward_err = ""
+    if args.forward:
+        cmd = [adb]
+        if cfg.transport.adb_serial:
+            cmd.extend(["-s", cfg.transport.adb_serial])
+        cmd.extend(["forward", f"tcp:{args.port}", f"tcp:{args.port}"])
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=10, check=False)
+        forwarded = proc.returncode == 0
+        if not forwarded:
+            forward_err = (proc.stderr or proc.stdout or "").strip()
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "adb_path": adb,
+                "devices": devices,
+                "forwarded": forwarded,
+                "forward_port": args.port if args.forward else None,
+                "forward_error": forward_err or None,
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
 def cmd_backend(args: argparse.Namespace) -> int:
     cfg = load_config()
     prev_backend = cfg.extractor.backend
@@ -780,7 +900,32 @@ def main(argv: list[str] | None = None) -> int:
     p_allow.add_argument("contact", nargs="?", default=None, help="Contact name, phone, or email")
     p_allow.set_defaults(func=cmd_allowlist)
 
-    sub.add_parser("outbox-secret", help="Print local HMAC-SHA256 secret for Google Apps Script (Gemini iOS bridge)").set_defaults(func=cmd_outbox_secret)
+    sub.add_parser("outbox-secret", help="Print local HMAC-SHA256 secret for Google Apps Script (Gemini iOS/Android bridge)").set_defaults(func=cmd_outbox_secret)
+
+    p_trans = sub.add_parser(
+        "transport",
+        help="Switch messaging transport between imessage (macOS), android_adb (USB/Wi-Fi ADB), android_http (Termux/companion bridge), or auto",
+    )
+    p_trans.add_argument("backend", choices=["imessage", "android_adb", "android_http", "auto"])
+    p_trans.add_argument("--adb-serial", default=None, help="Optional ADB device serial or ip:port")
+    p_trans.add_argument("--bridge-url", default=None, help="Android HTTP bridge URL (default http://127.0.0.1:8766)")
+    p_trans.add_argument("--adb-send-method", choices=["auto", "isms", "termux_adb"], default=None)
+    p_trans.set_defaults(func=cmd_transport)
+
+    p_atoken = sub.add_parser(
+        "android-token",
+        help="Print or save the 0600 Bearer token for the Android HTTP companion bridge",
+    )
+    p_atoken.add_argument("--set", dest="set_token", action="store_true", help="Prompt to save a custom token")
+    p_atoken.set_defaults(func=cmd_android_token)
+
+    p_adev = sub.add_parser(
+        "android-devices",
+        help="List connected ADB Android devices and optionally set up USB port forwarding",
+    )
+    p_adev.add_argument("--forward", action="store_true", help="Run `adb forward tcp:<port> tcp:<port>` for termux_bridge.py")
+    p_adev.add_argument("--port", type=int, default=8766, help="Bridge port to forward (default 8766)")
+    p_adev.set_defaults(func=cmd_android_devices)
 
     p_backend = sub.add_parser("backend", help="Quickly toggle background extractor between gemini, ollama, claude, or heuristic")
     p_backend.add_argument("provider", choices=["gemini", "ollama", "claude", "heuristic"])

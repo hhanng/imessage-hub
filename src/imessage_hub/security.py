@@ -557,20 +557,37 @@ def confirm_external_sync_via_mac_dialog(
 
 
 def send_desktop_notification(title: str, subtitle: str, body: str) -> None:
-    """Best-effort macOS desktop notification (non-blocking, safe escaping)."""
+    """Best-effort cross-platform desktop notification (macOS osascript, Linux notify-send)."""
+    import shutil
+    import sys
+
     safe_body = body[:200]
-    script = (
-        f'display notification "{_escape_applescript(safe_body)}" '
-        f'with title "{_escape_applescript(title)}" '
-        f'subtitle "{_escape_applescript(subtitle)}"'
-    )
-    try:
-        subprocess.run(
-            ["/usr/bin/osascript", "-e", script],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
+    if sys.platform == "darwin":
+        script = (
+            f'display notification "{_escape_applescript(safe_body)}" '
+            f'with title "{_escape_applescript(title)}" '
+            f'subtitle "{_escape_applescript(subtitle)}"'
         )
-    except Exception:
-        pass
+        try:
+            subprocess.run(
+                ["/usr/bin/osascript", "-e", script],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+        except Exception:
+            pass
+    elif sys.platform.startswith("linux"):
+        notify = shutil.which("notify-send")
+        if notify:
+            try:
+                subprocess.run(
+                    [notify, f"{title}: {subtitle}" if subtitle else title, safe_body],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+            except Exception:
+                pass

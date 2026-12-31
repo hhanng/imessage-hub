@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <strong>Local 24/7 macOS iMessage MCP server, Voice Twin, and prompt-injection-hardened approval gateway.</strong><br>
+  <strong>Local 24/7 iMessage (macOS/iOS) &amp; Android SMS MCP server, Voice Twin, and prompt-injection-hardened approval gateway.</strong><br>
   Works with <strong>every AI</strong>: Claude, Ollama (100% local), Antigravity, Cursor, Windsurf, Codex, Gemini CLI, OpenAI, LM Studio, or your own custom agent.
 </p>
 
@@ -24,8 +24,9 @@ This project builds on the MIT-licensed [khanimation/imessage-hub](https://githu
 
 ## Requirements
 
-- **macOS** (Apple Silicon or Intel) signed into **Messages.app**
-- **Homebrew** ([brew.sh](https://brew.sh)) — used to check/install `uv` and [`imsg`](https://github.com/steipete/imsg)
+- **Phone platform (pick one, switch anytime via `imessage-hub transport`):**
+  - **iOS / macOS:** macOS signed into **Messages.app** + Homebrew (`uv`, [`imsg`](https://github.com/steipete/imsg)) + one-time Full Disk Access, **OR**
+  - **Android (works on macOS, Linux, Windows):** Android phone connected via the bundled [`android_bridge/termux_bridge.py`](android_bridge/termux_bridge.py) (`android_http`, recommended) or USB/Wireless ADB (`android_adb`) — see [docs/android-setup.md](docs/android-setup.md)
 - **One AI backend** (pick during setup, toggle anytime):
   - **Gemini API key** from [Google AI Studio](https://aistudio.google.com/apikey) *(Recommended — Paid Tier is private and ~$0.05/month, zero Mac RAM)*, **or**
   - **Local Ollama** ([ollama.com](https://ollama.com)) *(100% offline & free, e.g. `ollama pull gemma3:4b`)*, **or**
@@ -130,6 +131,15 @@ imessage-hub set-key gemini
 # Allowlist trusted contacts for hands-free phone auto-send
 imessage-hub allowlist add "Jordan Taylor"
 
+# Switch messaging transport (macOS iMessage vs Android HTTP bridge vs Android ADB)
+imessage-hub transport android_http
+imessage-hub transport android_adb
+imessage-hub transport imessage
+
+# Print/set Android bridge token & list/forward ADB devices
+imessage-hub android-token
+imessage-hub android-devices --forward
+
 # Re-run client auto-config or daemon setup anytime
 imessage-hub configure-clients
 imessage-hub install-daemon
@@ -155,11 +165,12 @@ See [SECURITY.md](SECURITY.md) and [docs/security.md](docs/security.md) for the 
 
 | Guide | Description |
 |-------|-------------|
+| [docs/android-setup.md](docs/android-setup.md) | Android setup guide (Termux HTTP Bridge + USB/Wireless ADB, macOS/Linux/Windows) |
 | [docs/connect-any-ai.md](docs/connect-any-ai.md) | Connect Claude, Ollama, Cursor, Antigravity, LM Studio, OpenAI, or any custom AI |
 | [docs/full-disk-access.md](docs/full-disk-access.md) | One-time macOS Full Disk Access & Contacts setup |
 | [docs/mcp-tools.md](docs/mcp-tools.md) | All 40 MCP tools and manual client config snippets |
 | [docs/security.md](docs/security.md) | Prompt-injection defense architecture & taint gating |
-| [docs/phone-bridge.md](docs/phone-bridge.md) | Optional Gemini iOS Custom Gem + Note-to-Self `/gem` bridge |
+| [docs/phone-bridge.md](docs/phone-bridge.md) | Optional Gemini iOS/Android Custom Gem + Note-to-Self `/gem` bridge |
 | [SECURITY.md](SECURITY.md) | Security policy, reporting, and pre-commit privacy audit |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Local dev setup, tests, and contribution guidelines |
 

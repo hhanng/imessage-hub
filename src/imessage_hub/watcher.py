@@ -431,14 +431,20 @@ class IMessageWatcher:
         }
 
     def run_catchup_sync(self, *, force_last_n: int | None = None) -> dict[str, Any]:
-        """Sweep new messages from chat.db since last stored ROWID (safe across sleep/wake)."""
-        ok, err = self.service.imessage.can_read_chat_db()
+        """Sweep new messages from the configured transport since last stored ROWID (safe across sleep/wake)."""
+        transport_name = getattr(self.service.imessage, "transport_name", "imessage")
+        ok, err = self.service.imessage.is_ready()
         self.db.set_state("last_heartbeat", utc_now_iso())
         self.service.expire_stale_drafts()
         schedule_res = self.service.release_due_schedules()
         followup_res = self.service.notify_due_followups()
         if not ok:
-            self.db.set_state("stream_state", "awaiting_full_disk_access")
+            waiting_state = (
+                "awaiting_full_disk_access"
+                if transport_name == "imessage"
+                else f"awaiting_{transport_name}"
+            )
+            self.db.set_state("stream_state", waiting_state)
             return {
                 "ok": False,
                 "error": err,
@@ -483,7 +489,7 @@ class IMessageWatcher:
             self.db.set_state("last_rowid", str(max_seen))
             sync_markdown_vault(self.cfg, self.db)
 
-        self.db.set_state("stream_state", "active")
+        self.db.set_state("stream_state", "active" if transport_name == "imessage" else f"active_{transport_name}")
         return {
             "ok": True,
             "since_rowid": since_rowid,
@@ -612,9 +618,12 @@ class IMessageWatcher:
         self._stop_event.clear()
         self._tasks = [
             asyncio.create_task(self._catchup_loop(), name="imessage-hub-catchup"),
-            asyncio.create_task(self._imsg_watch_loop(), name="imessage-hub-stream"),
             asyncio.create_task(self._outbox_loop(), name="imessage-hub-drive-outbox"),
         ]
+        if getattr(self.service.imessage, "supports_live_watch", False):
+            self._tasks.append(
+                asyncio.create_task(self._imsg_watch_loop(), name="imessage-hub-stream")
+            )
         if self.cfg.watcher.action_digest_enabled:
             self._tasks.append(
                 asyncio.create_task(self._action_digest_loop(), name="imessage-hub-action-digest")

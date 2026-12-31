@@ -14,7 +14,6 @@ from imessage_hub.contacts import ContactsResolver, fold_name, normalize_handle
 from imessage_hub.db import HubDB, utc_now_iso
 from imessage_hub.gif_generator import generate_image_gif, generate_text_gif, generate_video_gif
 from imessage_hub.gif_search import download_gif, search_gifs as _search_gifs
-from imessage_hub.imessage_client import IMessageClient
 from imessage_hub.integrations import build_google_calendar_url, sync_staged_item
 from imessage_hub.recipient import read_back, resolve_certain_recipient
 from imessage_hub.secretary import looks_like_needs_reply, summarize_messages, urgency_for_text
@@ -29,6 +28,7 @@ from imessage_hub.security import (
     validate_attachment_path,
     verify_outbox_hmac,
 )
+from imessage_hub.transport import MessagingTransport, create_transport
 from imessage_hub.vault import sync_markdown_vault
 from imessage_hub.voice_twin import VoiceTwinService
 
@@ -41,8 +41,12 @@ class HubService:
         ensure_runtime_dirs(cfg)
         self.db = HubDB(cfg.paths.hub_db_path)
         self.contacts = ContactsResolver(self.db)
-        self.imessage = IMessageClient(cfg, self.contacts)
-        self.voice = VoiceTwinService(cfg, self.imessage)
+        self.transport: MessagingTransport = create_transport(cfg, self.contacts)
+        # Keep `self.imessage` as an alias for full backward compatibility across callers and tests.
+        self.imessage: MessagingTransport = self.transport
+        if self.transport.transport_name != "imessage":
+            self.contacts.set_external_provider(self.transport.fetch_contacts, exclusive=True)
+        self.voice = VoiceTwinService(cfg, self.transport)
 
     # ------------------------------------------------------------------
     # Session Taint Tracking (Prompt-Injection Defense for Session-Aware Gate)
@@ -90,21 +94,46 @@ class HubService:
             if p.get("auto_send_allowed")
         ]
         permissions = self.imessage.check_permissions()
+        transport_name = str(permissions.get("transport") or getattr(self.imessage, "transport_name", "imessage"))
+        transport_ready = bool(permissions.get("transport_ready", permissions.get("chat_db_readable")))
         issues: list[str] = []
-        if not permissions.get("chat_db_readable"):
-            issues.append(
-                "Full Disk Access is missing, so chat.db cannot be read. "
-                "Grant it to the daemon Python binary and imsg, then restart imessage-hub."
-            )
+        if not transport_ready:
+            if transport_name == "imessage":
+                issues.append(
+                    "Full Disk Access is missing, so chat.db cannot be read. "
+                    "Grant it to the daemon Python binary and imsg, then restart imessage-hub."
+                )
+            elif transport_name == "android_adb":
+                issues.append(
+                    str(permissions.get("transport_message") or "Android ADB device is not connected.")
+                    + " Connect via USB or `adb connect <phone-ip>:<port>`, then retry."
+                )
+            else:
+                issues.append(
+                    str(permissions.get("transport_message") or "Android companion HTTP bridge is unreachable.")
+                    + " Start `android_bridge/termux_bridge.py` on your Android phone (and `adb forward tcp:8766 tcp:8766` if using USB)."
+                )
         if not permissions.get("contacts_readable"):
-            issues.append(
-                "Apple Contacts is not readable. Names may show as raw phone numbers until Contacts access is granted."
-            )
+            if transport_name == "imessage":
+                issues.append(
+                    "Apple Contacts is not readable. Names may show as raw phone numbers until Contacts access is granted."
+                )
+            else:
+                issues.append(
+                    "Android Contacts could not be loaded yet. Names may show as raw phone numbers until the device/bridge grants Contacts access."
+                )
         heartbeat = self.db.get_state("last_heartbeat")
         return {
             "version": "0.3.0",
-            "ok": not issues or bool(permissions.get("chat_db_readable")),
+            "ok": not issues or transport_ready,
             "issues": issues,
+            "transport": {
+                "backend": transport_name,
+                "configured": self.cfg.transport.backend,
+                "ready": transport_ready,
+                "message": str(permissions.get("transport_message") or permissions.get("chat_db_message") or ""),
+                "supports_live_watch": bool(getattr(self.imessage, "supports_live_watch", False)),
+            },
             "server_url": self.cfg.server.base_url,
             "mcp_url": self.cfg.server.mcp_url,
             "data_dir": str(self.cfg.paths.data_dir),
@@ -143,7 +172,10 @@ class HubService:
     # Reading & Searching iMessages (Always Untrusted-Framed!)
     # ------------------------------------------------------------------
     def list_chats(self, limit: int = 25, query: str = "", include_previews: bool = False) -> dict[str, Any]:
-        chats = self.imessage.list_chats(limit=limit, query=query)
+        try:
+            chats = self.imessage.list_chats(limit=limit, query=query)
+        except PermissionError as exc:
+            return {"count": 0, "chats": [], **self._permission_failure(exc)}
         sanitized_chats = []
         any_external_preview = False
         for c in chats:
@@ -247,13 +279,26 @@ class HubService:
         return {"query": query, **envelope}
 
     def _permission_failure(self, exc: Exception) -> dict[str, Any]:
+        transport_name = getattr(self.imessage, "transport_name", "imessage")
+        if transport_name == "android_adb":
+            fix = (
+                "Install Android Platform Tools (`adb`), enable USB/Wireless Debugging on your Android phone, "
+                "and verify `adb devices` shows your device as `device`."
+            )
+        elif transport_name == "android_http":
+            fix = (
+                "Run `android_bridge/termux_bridge.py` on your Android phone (with matching token from "
+                "`imessage-hub android-token`), and run `adb forward tcp:8766 tcp:8766` when using USB."
+            )
+        else:
+            fix = (
+                "Grant Full Disk Access to the imessage-hub daemon Python and imsg binaries "
+                "in System Settings > Privacy & Security > Full Disk Access, then restart the daemon."
+            )
         return {
             "ok": False,
             "error": str(exc),
-            "fix": (
-                "Grant Full Disk Access to the imessage-hub daemon Python and imsg binaries "
-                "in System Settings > Privacy & Security > Full Disk Access, then restart the daemon."
-            ),
+            "fix": fix,
         }
 
     def list_unread(self, limit: int = 40) -> dict[str, Any]:

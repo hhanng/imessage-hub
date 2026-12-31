@@ -22,6 +22,10 @@ def _default_imsg_bin() -> str:
     return shutil.which("imsg") or "/opt/homebrew/bin/imsg"
 
 
+def _default_adb_bin() -> str:
+    return shutil.which("adb") or "adb"
+
+
 def _expand(path_str: str) -> Path:
     return Path(os.path.expanduser(path_str)).resolve()
 
@@ -52,6 +56,10 @@ class PathsConfig(BaseModel):
     @property
     def outbox_secret_path(self) -> Path:
         return self.data_dir / "outbox_secret"
+
+    @property
+    def android_bridge_token_path(self) -> Path:
+        return self.data_dir / "android_bridge_token"
 
     @property
     def env_path(self) -> Path:
@@ -136,6 +144,15 @@ class IntegrationsConfig(BaseModel):
     apple_notes_folder: str = "iMessage Context"
 
 
+class TransportConfig(BaseModel):
+    backend: Literal["imessage", "android_adb", "android_http", "auto"] = "imessage"
+    adb_bin: str = Field(default_factory=_default_adb_bin)
+    adb_serial: str = ""
+    adb_send_method: Literal["auto", "isms", "termux_adb"] = "auto"
+    android_bridge_url: str = "http://127.0.0.1:8766"
+    android_bridge_timeout_seconds: int = 20
+
+
 class HubConfig(BaseModel):
     paths: PathsConfig = Field(default_factory=PathsConfig)
     server: ServerConfig = Field(default_factory=ServerConfig)
@@ -143,6 +160,7 @@ class HubConfig(BaseModel):
     watcher: WatcherConfig = Field(default_factory=WatcherConfig)
     extractor: ExtractorConfig = Field(default_factory=ExtractorConfig)
     integrations: IntegrationsConfig = Field(default_factory=IntegrationsConfig)
+    transport: TransportConfig = Field(default_factory=TransportConfig)
 
 
 def _normalize_paths_dict(raw_paths: dict[str, object]) -> dict[str, object]:
@@ -188,6 +206,12 @@ def load_config(config_path: Path | None = None) -> HubConfig:
         cfg.paths.chat_db_path = _expand(env_chat_db)
     if env_backend := os.environ.get("IMESSAGE_HUB_EXTRACTOR_BACKEND"):
         cfg.extractor.backend = env_backend  # type: ignore[assignment]
+    if env_transport := os.environ.get("IMESSAGE_HUB_TRANSPORT"):
+        cfg.transport.backend = env_transport  # type: ignore[assignment]
+    if env_bridge_url := os.environ.get("IMESSAGE_HUB_ANDROID_BRIDGE_URL"):
+        cfg.transport.android_bridge_url = env_bridge_url.strip()
+    if env_adb_serial := os.environ.get("IMESSAGE_HUB_ADB_SERIAL"):
+        cfg.transport.adb_serial = env_adb_serial.strip()
     if env_port := os.environ.get("IMESSAGE_HUB_PORT"):
         cfg.server.port = int(env_port)
 
@@ -288,6 +312,60 @@ def update_extractor_in_config(
     return backend, chosen_model
 
 
+def update_transport_in_config(
+    cfg: HubConfig,
+    *,
+    backend: Literal["imessage", "android_adb", "android_http", "auto"],
+    adb_serial: str | None = None,
+    android_bridge_url: str | None = None,
+    adb_send_method: Literal["auto", "isms", "termux_adb"] | None = None,
+) -> TransportConfig:
+    """Persist [transport] settings to ~/.imessage-hub/config.toml and update cfg in place."""
+    ensure_runtime_dirs(cfg)
+    cfg.transport.backend = backend
+    if adb_serial is not None:
+        cfg.transport.adb_serial = adb_serial.strip()
+    if android_bridge_url is not None:
+        cfg.transport.android_bridge_url = android_bridge_url.strip()
+    if adb_send_method is not None:
+        cfg.transport.adb_send_method = adb_send_method
+
+    conf_path = cfg.paths.config_path
+    text = conf_path.read_text(encoding="utf-8") if conf_path.exists() else ""
+
+    def _escape_toml(val: str) -> str:
+        return val.replace("\\", "\\\\").replace('"', '\\"')
+
+    fields = {
+        "backend": f'"{_escape_toml(cfg.transport.backend)}"',
+        "adb_serial": f'"{_escape_toml(cfg.transport.adb_serial)}"',
+        "adb_send_method": f'"{_escape_toml(cfg.transport.adb_send_method)}"',
+        "android_bridge_url": f'"{_escape_toml(cfg.transport.android_bridge_url)}"',
+    }
+
+    if "[transport]" in text:
+        parts = re.split(r"(?m)(?=^\[)", text)
+        updated_parts = []
+        for part in parts:
+            if part.startswith("[transport]"):
+                for key, rendered in fields.items():
+                    pat = rf"(?m)^{key}\s*=\s*.*$"
+                    if re.search(pat, part):
+                        part = re.sub(pat, f"{key} = {rendered}", part, count=1)
+                    else:
+                        if not part.endswith("\n"):
+                            part += "\n"
+                        part += f"{key} = {rendered}\n"
+            updated_parts.append(part)
+        text = "".join(updated_parts)
+    else:
+        block = "\n[transport]\n" + "".join(f"{k} = {v}\n" for k, v in fields.items())
+        text = text + block
+
+    conf_path.write_text(text, encoding="utf-8")
+    return cfg.transport
+
+
 def ensure_runtime_dirs(cfg: HubConfig) -> str:
     """Create local runtime dirs, vault dirs, default config, and 0600 bearer token."""
     cfg.paths.data_dir.mkdir(parents=True, exist_ok=True)
@@ -346,6 +424,18 @@ def ensure_runtime_dirs(cfg: HubConfig) -> str:
     else:
         os.chmod(outbox_secret_path, 0o600)
 
+    # Generate or load per-install Android HTTP bridge token (mode 0600, never synced to Google Drive)
+    android_token_path = cfg.paths.android_bridge_token_path
+    if not android_token_path.exists():
+        android_token = secrets.token_urlsafe(32)
+        fd = os.open(android_token_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, (android_token + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+    else:
+        os.chmod(android_token_path, 0o600)
+
     harden_runtime_permissions(cfg)
 
     # Copy example config on first init if missing
@@ -378,6 +468,7 @@ def harden_runtime_permissions(cfg: HubConfig) -> None:
         cfg.paths.owner_command_token_path,
         cfg.paths.approval_secret_path,
         cfg.paths.outbox_secret_path,
+        cfg.paths.android_bridge_token_path,
         cfg.paths.env_path,
         cfg.paths.hub_db_path,
         Path(str(cfg.paths.hub_db_path) + "-wal"),
@@ -400,7 +491,33 @@ def read_owner_command_token(cfg: HubConfig) -> str:
 
 
 def read_outbox_secret(cfg: HubConfig) -> str:
-    """Read local HMAC-SHA256 shared secret for the Gemini iOS Google Drive outbox bridge."""
+    """Read local HMAC-SHA256 shared secret for the Gemini phone Google Drive outbox bridge."""
     if not cfg.paths.outbox_secret_path.exists():
         ensure_runtime_dirs(cfg)
     return cfg.paths.outbox_secret_path.read_text(encoding="utf-8").strip()
+
+
+def read_android_bridge_token(cfg: HubConfig) -> str:
+    """Read Bearer token used to authenticate with the Android companion HTTP bridge."""
+    env_val = (os.environ.get("ANDROID_BRIDGE_TOKEN") or "").strip()
+    if env_val:
+        return env_val
+    if not cfg.paths.android_bridge_token_path.exists():
+        ensure_runtime_dirs(cfg)
+    return cfg.paths.android_bridge_token_path.read_text(encoding="utf-8").strip()
+
+
+def save_android_bridge_token(cfg: HubConfig, token: str) -> Path:
+    """Persist an Android bridge Bearer token to ~/.imessage-hub/android_bridge_token (0600)."""
+    ensure_runtime_dirs(cfg)
+    clean = token.strip()
+    if not clean:
+        raise ValueError("Android bridge token cannot be empty.")
+    path = cfg.paths.android_bridge_token_path
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, (clean + "\n").encode("utf-8"))
+    finally:
+        os.close(fd)
+    os.chmod(path, 0o600)
+    return path

@@ -93,3 +93,20 @@ apple_calendar_name = "Home"
 apple_reminders_list = "Reminders"
 # Default Apple Notes folder when syncing staged context notes
 apple_notes_folder = "iMessage Context"
+
+[transport]
+# Messaging phone backend:
+#   "imessage"     -> macOS Messages.app (`chat.db` + `imsg`) [default]
+#   "android_http" -> Android phone running `android_bridge/termux_bridge.py` (USB `adb forward` or LAN/Tailscale)
+#   "android_adb"  -> Android phone connected directly via USB / Wireless ADB (no Android app required)
+#   "auto"         -> Uses iMessage on macOS when `chat.db` exists, else Android
+backend = "imessage"
+# Optional ADB binary path (auto-detected from PATH if omitted)
+adb_bin = "adb"
+# Optional ADB device serial or Wireless Debugging address (e.g. "192.168.1.50:5555")
+adb_serial = ""
+# How `android_adb` sends SMS: "auto" | "isms" | "termux_adb"
+adb_send_method = "auto"
+# Companion bridge URL when backend = "android_http" (127.0.0.1:8766 works over `adb forward tcp:8766 tcp:8766`)
+android_bridge_url = "http://127.0.0.1:8766"
+android_bridge_timeout_seconds = 20

@@ -19,7 +19,7 @@ from statistics import median
 from typing import Any
 
 from imessage_hub.config import HubConfig
-from imessage_hub.imessage_client import IMessageClient, extract_message_text
+from imessage_hub.transport import MessagingTransport
 
 VIET_DIACRITIC_RE = re.compile(
     r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ"
@@ -273,7 +273,7 @@ def analyze_samples(samples: list[VoiceSample]) -> dict[str, Any]:
             if (a not in STOPWORDS or b not in STOPWORDS) and not a.isdigit() and not b.isdigit():
                 bigram_counter[f"{a} {b}"] += 1
 
-    imsg_timed = [s for s in samples if s.source == "imessage" and s.timestamp > 0]
+    imsg_timed = [s for s in samples if s.source in {"imessage", "android_sms"} and s.timestamp > 0]
     imsg_timed.sort(key=lambda s: (s.recipient, s.timestamp))
     burst_sizes: list[int] = []
     if imsg_timed:
@@ -367,7 +367,7 @@ def render_voice_guide(profile: dict[str, Any]) -> str:
 class VoiceTwinService:
     """Builds, persists, and queries the user's texting voice profile."""
 
-    def __init__(self, cfg: HubConfig, imessage: IMessageClient) -> None:
+    def __init__(self, cfg: HubConfig, imessage: MessagingTransport) -> None:
         self.cfg = cfg
         self.imessage = imessage
 
@@ -377,52 +377,22 @@ class VoiceTwinService:
         limit: int = 3000,
         contact: str | None = None,
     ) -> list[VoiceSample]:
-        conn = self.imessage._connect_ro()
-        try:
-            clauses = ["m.is_from_me = 1", "COALESCE(m.associated_message_type, 0) = 0"]
-            params: list[Any] = []
-            if contact:
-                like = f"%{contact.strip()}%"
-                clauses.append("(h.id LIKE ? OR c.chat_identifier LIKE ? OR c.display_name LIKE ?)")
-                params.extend([like, like, like])
-            sql = f"""
-            SELECT
-                m.text,
-                m.attributedBody,
-                m.date,
-                COALESCE(c.chat_identifier, h.id, '') AS recipient
-            FROM message m
-            LEFT JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
-            LEFT JOIN chat c ON c.ROWID = cmj.chat_id
-            LEFT JOIN handle h ON h.ROWID = m.handle_id
-            WHERE {' AND '.join(clauses)}
-            ORDER BY m.date DESC
-            LIMIT ?
-            """
-            rows = conn.execute(sql, [*params, limit * 2]).fetchall()
-        finally:
-            conn.close()
-
+        rows = self.imessage.get_sent_messages_for_voice(limit=limit, contact=contact)
         samples: list[VoiceSample] = []
         for r in rows:
-            raw_text = extract_message_text(r["text"], r["attributedBody"])
-            cleaned = clean_sample_text(raw_text)
+            cleaned = clean_sample_text(str(r.get("text") or ""))
             if not cleaned:
                 continue
-            raw_ts = float(r["date"] or 0)
-            sec = raw_ts / 1_000_000_000.0 if abs(raw_ts) > 1e12 else raw_ts
-            unix_ts = sec + 978307200.0 if raw_ts else 0.0
             samples.append(
                 VoiceSample(
                     text=cleaned,
-                    source="imessage",
-                    timestamp=unix_ts,
-                    recipient=str(r["recipient"] or ""),
+                    source=str(r.get("source") or "imessage"),
+                    timestamp=float(r.get("timestamp") or 0.0),
+                    recipient=str(r.get("recipient") or ""),
                 )
             )
             if len(samples) >= limit:
                 break
-        samples.reverse()
         return samples
 
     def build_profile(
