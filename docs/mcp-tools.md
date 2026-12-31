@@ -80,6 +80,7 @@ Works out of the box with **Cursor**, **Codex**, **Claude Code**, **Antigravity*
 - `send_cancel` — Cancel a pending owner-command send during the cancel window.
 - `gif_search` — Search animated GIFs (Tenor with no key, or KLIPY/GIPHY if configured).
 - `gif_send` — Download a verified GIF and queue a draft. `owner_commanded=True` uses the same certainty rules as `send_now`.
+- `gif_generate` — Generate a custom animated GIF locally (zero API keys): animated text/reaction/meme GIFs, image-to-GIF animations, or short video-to-GIF clips via `ffmpeg`. Optionally queues a draft or sends with `owner_commanded=True`.
 - `imsg_action_summary` — List messages that need a reply or action.
 
 ### Schedule & Follow-ups

@@ -73,7 +73,7 @@ class DaemonAwareDispatcher:
                 if action in {"draft_request_send", "staged_sync"}
                 else (
                     max(30.0, float(self.cfg.security.owner_command_cancel_window_seconds) + 25)
-                    if action in {"send_now", "gif_send"}
+                    if action in {"send_now", "gif_send", "gif_generate"}
                     else 30.0
                 )
             )
@@ -418,6 +418,26 @@ def execute_rpc_action(service: HubService, action: str, params: dict[str, Any])
             query=str(params.get("query") or ""),
             gif_url=str(params.get("gif_url") or ""),
             fallback_url=str(params.get("fallback_url") or ""),
+            caption=str(params.get("caption") or ""),
+            owner_commanded=bool(params.get("owner_commanded", False)),
+            owner_token=str(params.get("owner_token") or ""),
+        )
+
+    if action == "gif_generate":
+        return service.generate_gif(
+            text=str(params.get("text") or ""),
+            subtitle=str(params.get("subtitle") or ""),
+            style=str(params.get("style") or "bounce"),
+            theme=str(params.get("theme") or "pink"),
+            image_path=str(params.get("image_path") or ""),
+            video_path=str(params.get("video_path") or ""),
+            motion=str(params.get("motion") or "bounce"),
+            start_seconds=float(params.get("start_seconds", 0.0)),
+            duration_seconds=float(params.get("duration_seconds", 4.0)),
+            width=int(params.get("width", 480)),
+            height=int(params.get("height", 320)),
+            fps=int(params.get("fps", 12)),
+            contact=str(params.get("contact") or ""),
             caption=str(params.get("caption") or ""),
             owner_commanded=bool(params.get("owner_commanded", False)),
             owner_token=str(params.get("owner_token") or ""),
@@ -940,6 +960,58 @@ def build_mcp_server(
                     "query": query,
                     "gif_url": gif_url,
                     "fallback_url": fallback_url,
+                    "caption": caption,
+                    "owner_commanded": owner_commanded,
+                    "owner_token": owner_token,
+                },
+            )
+        )
+
+    @mcp.tool(
+        name="gif_generate",
+        description=(
+            "Generate a custom animated GIF locally (zero API keys): "
+            "(1) animated text/reaction/meme GIF via `text` + `style` (bounce/sparkle/pulse/wave/confetti/meme) + `theme` (pink/neon/dark/pastel/gold/mint); "
+            "(2) animate any local image/AI image via `image_path` + `motion` (bounce/zoom/shake/spin/float/party) + optional `text` caption; or "
+            "(3) convert a short local video clip via `video_path`. "
+            "Optionally pass `contact` to queue a draft (or send immediately only with `owner_commanded=True` and `owner_token`)."
+        ),
+    )
+    def gif_generate(
+        text: str = "",
+        subtitle: str = "",
+        style: str = "bounce",
+        theme: str = "pink",
+        image_path: str = "",
+        video_path: str = "",
+        motion: str = "bounce",
+        start_seconds: float = 0.0,
+        duration_seconds: float = 4.0,
+        width: int = 480,
+        height: int = 320,
+        fps: int = 12,
+        contact: str = "",
+        caption: str = "",
+        owner_commanded: bool = False,
+        owner_token: str = "",
+    ) -> str:
+        return _to_json(
+            dispatcher.call(
+                "gif_generate",
+                {
+                    "text": text,
+                    "subtitle": subtitle,
+                    "style": style,
+                    "theme": theme,
+                    "image_path": image_path,
+                    "video_path": video_path,
+                    "motion": motion,
+                    "start_seconds": start_seconds,
+                    "duration_seconds": duration_seconds,
+                    "width": width,
+                    "height": height,
+                    "fps": fps,
+                    "contact": contact,
                     "caption": caption,
                     "owner_commanded": owner_commanded,
                     "owner_token": owner_token,

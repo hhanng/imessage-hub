@@ -12,6 +12,7 @@ from typing import Any
 from imessage_hub.config import HubConfig, ensure_runtime_dirs, read_outbox_secret, read_owner_command_token
 from imessage_hub.contacts import ContactsResolver, fold_name, normalize_handle
 from imessage_hub.db import HubDB, utc_now_iso
+from imessage_hub.gif_generator import generate_image_gif, generate_text_gif, generate_video_gif
 from imessage_hub.gif_search import download_gif, search_gifs as _search_gifs
 from imessage_hub.imessage_client import IMessageClient
 from imessage_hub.integrations import build_google_calendar_url, sync_staged_item
@@ -1366,6 +1367,109 @@ class HubService:
             "gif": gif_info,
             "draft": draft,
             "message": "GIF draft queued. It will not send until the owner approves it.",
+        }
+
+    def _gif_cache_dir(self) -> Path:
+        default_home_data = (Path.home() / ".imessage-hub").resolve()
+        if self.cfg.paths.data_dir.resolve() == default_home_data:
+            return Path.home() / "Library" / "Caches" / "imessage-hub" / "gifs"
+        return self.cfg.paths.data_dir / "cache" / "gifs"
+
+    def generate_gif(
+        self,
+        *,
+        text: str = "",
+        subtitle: str = "",
+        style: str = "bounce",
+        theme: str = "pink",
+        image_path: str = "",
+        video_path: str = "",
+        motion: str = "bounce",
+        start_seconds: float = 0.0,
+        duration_seconds: float = 4.0,
+        width: int = 480,
+        height: int = 320,
+        fps: int = 12,
+        contact: str = "",
+        caption: str = "",
+        owner_commanded: bool = False,
+        owner_token: str = "",
+    ) -> dict[str, Any]:
+        """Generate a custom animated GIF (text/sticker, image-to-GIF, or video-to-GIF).
+
+        If `contact` is provided, queues a draft (or sends via `send_now` only when
+        `owner_commanded=True` with a valid local `owner_token` and certain recipient).
+        """
+        dest_dir = self._gif_cache_dir()
+        if (video_path or "").strip():
+            gif_info = generate_video_gif(
+                video_path,
+                dest_dir,
+                start_seconds=start_seconds,
+                duration_seconds=duration_seconds,
+                width=width,
+                fps=fps,
+            )
+        elif (image_path or "").strip():
+            gif_info = generate_image_gif(
+                image_path,
+                dest_dir,
+                text=text,
+                motion=motion,
+                theme=theme,
+                width=width,
+                fps=fps,
+            )
+        else:
+            gif_info = generate_text_gif(
+                text,
+                dest_dir,
+                subtitle=subtitle,
+                style=style,
+                theme=theme,
+                width=width,
+                height=height,
+                fps=fps,
+            )
+
+        if not (contact or "").strip():
+            return {"ok": True, "sent": False, "gif": gif_info}
+
+        if owner_commanded:
+            sent = self.send_now(
+                recipient=contact,
+                body=caption,
+                attachment_path=gif_info["path"],
+                owner_commanded=True,
+                owner_token=owner_token,
+            )
+            return {"gif": gif_info, **sent}
+
+        resolved = self.resolve_owner_send_target(contact)
+        if not resolved.get("certain"):
+            return {
+                "ok": False,
+                "sent": False,
+                "needs_confirmation": True,
+                "gif": gif_info,
+                "candidates": resolved.get("candidates") or [],
+            }
+        draft = self.create_draft(
+            recipient_handle=str(resolved["handle"]),
+            recipient_name=str(resolved["name"]),
+            chat_id=resolved.get("chat_id"),
+            body=caption.strip(),
+            attachment_path=gif_info["path"],
+            reason=f"Generated GIF ({gif_info.get('mode', 'custom')})",
+            source="agent_interactive",
+        )
+        return {
+            "ok": True,
+            "sent": False,
+            "approval_required": True,
+            "gif": gif_info,
+            "draft": draft,
+            "message": "Generated GIF draft queued. It will not send until the owner approves it.",
         }
 
     def get_action_summary(
