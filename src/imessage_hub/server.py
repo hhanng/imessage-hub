@@ -26,7 +26,7 @@ from imessage_hub.config import (
 )
 from imessage_hub.logging_setup import configure_logging
 from imessage_hub.integrations import build_google_calendar_url
-from imessage_hub.mcp_server import build_mcp_server, execute_rpc_action
+from imessage_hub.mcp_server import MCP_SECURITY_INSTRUCTIONS, build_mcp_server, execute_rpc_action
 from imessage_hub.security import validate_attachment_path
 from imessage_hub.services import HubService
 from imessage_hub.vault import sync_markdown_vault
@@ -138,8 +138,8 @@ def create_app(cfg: HubConfig | None = None, *, enable_watcher: bool = True) -> 
 
         path = request.url.path
 
-        # 2. Require Bearer token on /mcp and /api/rpc
-        if path.startswith("/mcp") or path == "/api/rpc":
+        # 2. Require Bearer token on /mcp, /api/rpc, and /api/tools
+        if path.startswith("/mcp") or path in {"/api/rpc", "/api/tools"}:
             auth = request.headers.get("authorization") or ""
             expected = f"Bearer {bearer_token}"
             if not hmac.compare_digest(auth, expected):
@@ -174,6 +174,50 @@ def create_app(cfg: HubConfig | None = None, *, enable_watcher: bool = True) -> 
             "service": "imessage-hub",
             "version": "0.3.0",
             "chat_db_readable": bool(status.get("permissions", {}).get("chat_db_readable")),
+        }
+
+    @app.get("/api/tools")
+    async def api_tools(format: Literal["openai", "anthropic", "raw"] = "openai") -> dict[str, Any]:
+        """Return all hub tools in OpenAI/Ollama, Anthropic, or raw MCP format for any AI client."""
+        raw_tools = await mcp_server.list_tools()
+        formatted: list[dict[str, Any]] = []
+        for tool in raw_tools:
+            schema = tool.input_schema or {"type": "object", "properties": {}}
+            desc = tool.description or ""
+            if format == "openai":
+                formatted.append(
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": tool.name,
+                            "description": desc,
+                            "parameters": schema,
+                        },
+                    }
+                )
+            elif format == "anthropic":
+                formatted.append(
+                    {
+                        "name": tool.name,
+                        "description": desc,
+                        "input_schema": schema,
+                    }
+                )
+            else:
+                formatted.append(
+                    {
+                        "name": tool.name,
+                        "description": desc,
+                        "input_schema": schema,
+                    }
+                )
+        return {
+            "ok": True,
+            "format": format,
+            "count": len(formatted),
+            "system_prompt": MCP_SECURITY_INSTRUCTIONS,
+            "rpc_endpoint": f"{resolved_cfg.server.base_url}/api/rpc",
+            "tools": formatted,
         }
 
     @app.post("/api/rpc")

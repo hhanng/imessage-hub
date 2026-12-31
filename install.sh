@@ -3,7 +3,7 @@ set -euo pipefail
 
 # One-command installer for iMessage Hub on macOS.
 # Works both via curl pipe or from a local git clone:
-#   curl -fsSL https://raw.githubusercontent.com/khanimation/imessage-hub/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/hhanng/imessage-hub/main/install.sh | bash
 #   ./install.sh
 #   ./install.sh --non-interactive
 
@@ -12,7 +12,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
   exit 1
 fi
 
-REPO_URL="${IMESSAGE_HUB_REPO_URL:-https://github.com/khanimation/imessage-hub.git}"
+REPO_URL="${IMESSAGE_HUB_REPO_URL:-https://github.com/hhanng/imessage-hub.git}"
 DATA_DIR="${IMESSAGE_HUB_DATA_DIR:-$HOME/.imessage-hub}"
 VENV_DIR="$DATA_DIR/venv"
 NON_INTERACTIVE=false

@@ -8,8 +8,8 @@
 </p>
 
 <p align="center">
-  <strong>Local 24/7 macOS iMessage MCP server, memory hub, and prompt-injection-hardened approval gateway.</strong><br>
-  Connect Antigravity, Claude, Cursor, Codex, and Gemini CLI to iMessage — with Gemini API or 100% local Ollama.
+  <strong>Local 24/7 macOS iMessage MCP server, Voice Twin, and prompt-injection-hardened approval gateway.</strong><br>
+  Works with <strong>every AI</strong>: Claude, Ollama (100% local), Antigravity, Cursor, Windsurf, Codex, Gemini CLI, OpenAI, LM Studio, or your own custom agent.
 </p>
 
 <p align="center">
@@ -38,13 +38,13 @@ This project builds on the MIT-licensed [khanimation/imessage-hub](https://githu
 Single copy-paste command (macOS):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/khanimation/imessage-hub/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/hhanng/imessage-hub/main/install.sh | bash
 ```
 
 Or clone and run locally:
 
 ```bash
-git clone https://github.com/khanimation/imessage-hub.git && cd imessage-hub && ./install.sh
+git clone https://github.com/hhanng/imessage-hub.git && cd imessage-hub && ./install.sh
 ```
 
 The installer runs end-to-end in your terminal—installing `uv`/`imsg` if needed, setting up an isolated `~/.imessage-hub/venv`, and launching the interactive `imessage-hub setup` wizard:
@@ -61,7 +61,7 @@ The installer runs end-to-end in your terminal—installing `uv`/`imsg` if neede
 This repo follows the open Agent Skills layout (`skills/` and `.agents/skills/`), so you can also install the workflow & security skill directly into any compatible agent:
 
 ```bash
-npx skills add khanimation/imessage-hub
+npx skills add hhanng/imessage-hub
 ```
 
 ## Backends
@@ -77,10 +77,11 @@ Toggle anytime with one click in the Local Web Inbox (`http://127.0.0.1:8765/`) 
 
 Switching away from Ollama automatically runs `ollama stop` to free Mac RAM.
 
-## Connect Mochi or any MCP client
+## Connect ANY AI (Claude, Ollama, Cursor, Antigravity, OpenAI, Custom Agents)
 
-The daemon must be running (`imessage-hub serve` or the LaunchAgent). Then point the client at the stdio proxy, which reads `~/.imessage-hub/token` itself:
+The daemon runs locally (`imessage-hub serve` or the LaunchAgent) and speaks **three open protocols** so any AI can connect:
 
+1. **MCP over Stdio** — Claude Desktop, Claude Code, Antigravity, Cursor, Windsurf, Codex, Gemini CLI, Cline, Zed:
 ```json
 {
   "mcpServers": {
@@ -91,8 +92,17 @@ The daemon must be running (`imessage-hub serve` or the LaunchAgent). Then point
   }
 }
 ```
+2. **Built-in Ollama / Local AI Chat Bridge** — talk to iMessage directly with any local Ollama or LM Studio model (zero cloud keys):
+```bash
+ollama pull qwen3:8b
+imessage-hub chat --provider ollama --model qwen3:8b
+```
+3. **Streamable HTTP MCP & OpenAI-Compatible Tool API** — for custom Python/Node personal AIs, OpenAI SDK, OpenRouter, LangChain, or Open WebUI:
+   - Streamable HTTP MCP: `http://127.0.0.1:8765/mcp` (`Authorization: Bearer <~/.imessage-hub/token>`)
+   - Auto-discover all 40 tools in OpenAI/Ollama or Anthropic format: `GET http://127.0.0.1:8765/api/tools?format=openai`
+   - Execute any tool: `POST http://127.0.0.1:8765/api/rpc`
 
-Mochi, or any other assistant, can use the same entry. Streamable HTTP is also available at `http://127.0.0.1:8765/mcp` with `Authorization: Bearer <contents of ~/.imessage-hub/token>`. Direct JSON-RPC is `POST http://127.0.0.1:8765/api/rpc`.
+See [docs/connect-any-ai.md](docs/connect-any-ai.md) for copy-paste examples for every AI client.
 
 Secretary loop for texting:
 
@@ -145,6 +155,7 @@ See [SECURITY.md](SECURITY.md) and [docs/security.md](docs/security.md) for the 
 
 | Guide | Description |
 |-------|-------------|
+| [docs/connect-any-ai.md](docs/connect-any-ai.md) | Connect Claude, Ollama, Cursor, Antigravity, LM Studio, OpenAI, or any custom AI |
 | [docs/full-disk-access.md](docs/full-disk-access.md) | One-time macOS Full Disk Access & Contacts setup |
 | [docs/mcp-tools.md](docs/mcp-tools.md) | All 40 MCP tools and manual client config snippets |
 | [docs/security.md](docs/security.md) | Prompt-injection defense architecture & taint gating |

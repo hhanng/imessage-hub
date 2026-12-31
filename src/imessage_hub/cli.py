@@ -715,6 +715,18 @@ def cmd_set_key(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_chat(args: argparse.Namespace) -> int:
+    from imessage_hub.ai_bridge import interactive_chat_loop
+
+    return interactive_chat_loop(
+        provider=args.provider,
+        model=args.model,
+        base_url=args.base_url,
+        all_tools=bool(args.all_tools),
+        one_shot_prompt=args.prompt,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="imessage-hub",
@@ -779,6 +791,17 @@ def main(argv: list[str] | None = None) -> int:
     p_key.add_argument("provider", choices=["gemini", "claude"])
     p_key.add_argument("--model", default=None, help="Optional model ID (default: gemini-3.1-flash-lite for gemini)")
     p_key.set_defaults(func=cmd_set_key)
+
+    p_chat = sub.add_parser(
+        "chat",
+        help="Chat with your iMessage Hub using local Ollama, LM Studio, or any OpenAI-compatible AI",
+    )
+    p_chat.add_argument("--provider", choices=["ollama", "lmstudio", "openai"], default="ollama")
+    p_chat.add_argument("--model", default=None, help="Model ID (default: qwen3:8b for Ollama)")
+    p_chat.add_argument("--base-url", default=None, help="Custom OpenAI-compatible base URL (e.g. OpenRouter, vLLM)")
+    p_chat.add_argument("--all-tools", action="store_true", help="Expose all 40 tools instead of the core 18-tool set")
+    p_chat.add_argument("-p", "--prompt", default=None, help="Run a single non-interactive prompt and exit")
+    p_chat.set_defaults(func=cmd_chat)
 
     args = parser.parse_args(argv)
     return int(args.func(args))

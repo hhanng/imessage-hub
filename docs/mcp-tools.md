@@ -39,7 +39,7 @@ All clients use the same zero-secret stdio proxy (automatically reads `~/.imessa
 ## Install the Agent Skill
 
 ```bash
-npx skills add khanimation/imessage-hub
+npx skills add hhanng/imessage-hub
 ```
 Works out of the box with **Cursor**, **Codex**, **Claude Code**, **Antigravity**, and **Gemini CLI**.
 
