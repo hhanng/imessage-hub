@@ -155,3 +155,18 @@ def test_send_gate_delivers_only_after_explicit_approval_and_verifies_hash(tmp_p
         conn.execute("UPDATE drafts SET body = ? WHERE id = ?", ("Tampered text!", draft3["id"]))
     with pytest.raises(RuntimeError, match="integrity check failed"):
         svc2.approve_and_send_trusted(draft3["id"], method="cli_approval", actor="user_cli")
+
+
+def test_send_gate_auto_send_skips_mac_dialog(tmp_path: Path):
+    svc = _make_service(tmp_path, send_approval_mode="auto_send")
+    draft = svc.create_draft(recipient_handle="+15550100199", body="No popup needed")
+
+    with (
+        patch("imessage_hub.services.confirm_send_via_mac_dialog") as mock_dialog,
+        patch.object(svc.imessage, "send_message_now", return_value={"ok": True}) as mock_send,
+    ):
+        res = svc.request_send_via_mcp(draft["id"])
+        assert res["sent"] is True
+        mock_dialog.assert_not_called()
+        mock_send.assert_called_once()
+
