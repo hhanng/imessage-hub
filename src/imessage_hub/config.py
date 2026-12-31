@@ -92,7 +92,7 @@ class ServerConfig(BaseModel):
 
 
 class SecurityConfig(BaseModel):
-    send_approval_mode: Literal["session_aware", "mac_dialog", "web_only"] = "web_only"
+    send_approval_mode: Literal["auto_send", "session_aware", "mac_dialog", "web_only"] = "web_only"
     taint_window_seconds: int = 600
     owner_handles: list[str] = Field(default_factory=list)
     self_chat_command_prefix: str = "/gem"

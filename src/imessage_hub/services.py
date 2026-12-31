@@ -826,6 +826,9 @@ class HubService:
             }
 
         mode = self.cfg.security.send_approval_mode
+        if mode == "auto_send":
+            return self._deliver_approved_draft(draft, approval_method="auto_send", actor=actor)
+
         self._notify_owner_pending_draft(draft)
 
         if mode in {"web_only", "session_aware"}:
